@@ -148,8 +148,7 @@ describe('barkdown', () => {
     ).toEqual('hello <a href="https://example.com">World</a>!')
   })
 
-  // oxlint-disable-next-line vitest/warn-todo
-  it.todo('parses reference links without creating excessive linebreaks', () => {
+  it('parses reference links without creating excessive linebreaks', () => {
     expect(
       barkdown('\nhello [World]!\n\n[world]: https://example.com', opts)
     ).toEqual('hello <a href="https://example.com">World</a>!')

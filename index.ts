@@ -162,6 +162,9 @@ type GroupMap = {
   strong: { text: string }
 }
 
+// Line break placeholder value
+const BREAK = '__BREAK__'
+
 // Block-level
 const ATX_HEADING = /^(?<marks>#{1,6})\s+(?<text>.*)$/
 const SETEX_HEADING = /^(?<text>.*)\n(?<underline>=+|-+)$/
@@ -311,7 +314,7 @@ const paragraphRule: BlockRule<any> = {
         // Only push break if not at end, line feed should not create <br />
         const next = ctx.lines[i + 1]
         if (next && next.trim() !== '') {
-          lines.push('__BREAK__')
+          lines.push(BREAK)
         }
         i++
         continue
@@ -385,15 +388,6 @@ function getGroups<K extends keyof GroupMap>(
   match: RegExpExecArray | null
 ): GroupMap[K] | null {
   return (match?.groups as GroupMap[K] | undefined) ?? null
-}
-
-/**
- * Trims trailing empty lines from a list of lines.
- */
-function trimTrailingEmptyLines(lines: string[]): string[] {
-  let end = lines.length
-  while (end > 0 && (lines.at(-1) ?? '').trim() === '') end--
-  return lines.slice(0, end)
 }
 
 /**
@@ -500,15 +494,21 @@ function tokenizeInlineWithBreaks(
   refs: Record<string, string>
 ): Token[] {
   const result: Token[] = []
-  const trimmedLines = trimTrailingEmptyLines(lines)
+  let seen = false
+  let pendingBreaks = 0
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!
+  for (const line of lines) {
+    if (line.trim() === '') continue
 
-    // Handle breaks. The placeholder is set in `paragraphRule`
-    if (line === '__BREAK__') {
-      result.push({ type: 'break' })
+    // Delay placeholder breaks until real content follows.
+    if (line === BREAK) {
+      if (seen) pendingBreaks++
       continue
+    }
+
+    while (pendingBreaks > 0) {
+      result.push({ type: 'break' })
+      pendingBreaks--
     }
 
     // Handle doble space line breaks
@@ -516,10 +516,10 @@ function tokenizeInlineWithBreaks(
     const cleanLine = hasHardBreak ? line.slice(0, -2) : line
 
     result.push(...tokenizeInline(cleanLine, refs))
-    const isLast = i === trimmedLines.length - 1
-    if (!isLast && hasHardBreak) {
-      result.push({ type: 'break' })
-    }
+    seen = true
+
+    // Delay hard breaks too so trailing artifacts are dropped in one place.
+    if (hasHardBreak) pendingBreaks++
   }
 
   return result
