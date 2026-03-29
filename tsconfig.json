@@ -20,7 +20,7 @@
     // "allowImportingTsExtensions": true,
 
     // Transpiling
-    "lib": ["ESNext"],
+    "lib": ["ESNext", "DOM"],
     "module": "NodeNext",
     "moduleResolution": "nodenext",
     "outDir": "dist",
