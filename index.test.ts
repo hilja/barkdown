@@ -148,9 +148,121 @@ describe('barkdown', () => {
     ).toEqual('hello <a href="https://example.com">World</a>!')
   })
 
+  it('parses reference links in non inline mode', () => {
+    expect(barkdown('\nhello [World]!\n[world]: https://example.com')).toEqual(
+      '<p>hello <a href="https://example.com">World</a>!</p>'
+    )
+  })
+
   it('parses reference links without creating excessive linebreaks', () => {
     expect(
       barkdown('\nhello [World]!\n\n[world]: https://example.com', opts)
     ).toEqual('hello <a href="https://example.com">World</a>!')
+  })
+
+  it('parses an unordered list with *', () => {
+    expect(barkdown('* One\n* Two')).toEqual(
+      '<ul><li>One</li><li>Two</li></ul>'
+    )
+  })
+
+  it('parses an unordered list with -', () => {
+    expect(barkdown('- One\n- Two')).toEqual(
+      '<ul><li>One</li><li>Two</li></ul>'
+    )
+  })
+
+  it('parses an unordered list with +', () => {
+    expect(barkdown('+ One\n+ Two')).toEqual(
+      '<ul><li>One</li><li>Two</li></ul>'
+    )
+  })
+
+  it('parses an unordered list with mixed bullet point styles', () => {
+    expect(barkdown('+ One\n* Two\n- Three')).toEqual(
+      '<ul><li>One</li><li>Two</li><li>Three</li></ul>'
+    )
+  })
+
+  it('parses nested unordered lists with', () => {
+    const list = `
+- One
+  - Two
+`
+    expect(barkdown(list)).toEqual('<ul><li>One<ul><li>Two</li></ul></li></ul>')
+  })
+
+  it('parses an ordered list', () => {
+    expect(barkdown('1. Ordered\n2. Lists\n4. Numbers are ignored')).toEqual(
+      '<ol><li>Ordered</li><li>Lists</li><li>Numbers are ignored</li></ol>'
+    )
+  })
+
+  it('parses two new lines as line breaks', () => {
+    expect(barkdown('Something with\n\na line break', opts)).toEqual(
+      'Something with<br />a line break'
+    )
+  })
+
+  it('parses two spaces as a line break', () => {
+    expect(barkdown('Something with  \na line break', opts)).toEqual(
+      'Something with<br />a line break'
+    )
+  })
+
+  it('parses inline code', () => {
+    expect(barkdown('Here is some code `var a = 1`.', opts)).toEqual(
+      'Here is some code <code>var a = 1</code>.'
+    )
+  })
+
+  it('escapes inline code', () => {
+    expect(barkdown('a `<">` b', opts)).toEqual(
+      'a <code>&lt;&quot;&gt;</code> b'
+    )
+  })
+
+  it('parses three backtricks (```) as a code block', () => {
+    expect(
+      barkdown(
+        '```\nfunction codeBlocks() {\n\treturn "Can be inserted";\n}\n```'
+      )
+    ).toEqual(
+      '<pre class="code"><code>function codeBlocks() {\n\treturn &quot;Can be inserted&quot;;\n}</code></pre>'
+    )
+
+    expect(
+      barkdown(
+        '```js\nfunction codeBlocks() {\n\treturn "Can be inserted";\n}\n```'
+      )
+    ).toEqual(
+      '<pre class="code js"><code class="language-js">function codeBlocks() {\n\treturn &quot;Can be inserted&quot;;\n}</code></pre>'
+    )
+  })
+
+  // oxlint-disable-next-line vitest/warn-todo
+  it.todo('parses tabs as a code poetry block', () => {
+    expect(barkdown('\tvar a = 1')).toEqual(
+      '<pre class="code poetry"><code>var a = 1</code></pre>'
+    )
+  })
+
+  it('escapes code blocks', () => {
+    expect(barkdown('```\n<foo>\n```')).toEqual(
+      '<pre class="code"><code>&lt;foo&gt;</code></pre>'
+    )
+  })
+
+  it('parses a block quote', () => {
+    expect(barkdown('> To be or not to be')).toEqual(
+      '<blockquote>To be or not to be</blockquote>'
+    )
+  })
+
+  // oxlint-disable-next-line vitest/warn-todo
+  it.todo('parses lists within block quotes', () => {
+    expect(barkdown('> - one\n> - two\n> - **three**\nhello')).toEqual(
+      '<blockquote><ul><li>one</li><li>two</li><li><strong>three</strong></li></ul></blockquote>\nhello'
+    )
   })
 })

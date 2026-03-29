@@ -2,6 +2,7 @@ type Token =
   | BlockquoteToken
   | BreakToken
   | CodeBlockToken
+  | CodeToken
   | EmToken
   | HeadingToken
   | ImgToken
@@ -82,6 +83,11 @@ interface ImgToken extends BaseToken {
   src: string
 }
 
+interface CodeToken extends BaseToken {
+  type: 'code'
+  code: string
+}
+
 type BreakToken = {
   type: 'break'
 }
@@ -149,20 +155,17 @@ type ParsedLinkMatch =
 type GroupMap = {
   atxHeading: { marks: string; text: string }
   blockquote: { text: string }
+  code: { code: string }
   codeBlock: { lang?: string; code: string }
   em: { text: string }
   img: { alt: string; src: string }
-  inlineImg: { alt: string; src: string }
-  linkInline: { label: string; href: string }
-  linkBlock: { label: string; href: string }
-  linkRef: { label: string; ref: string }
   listItem: { indent: string; marker: string; text: string }
   refDef: { id: string; href: string }
   setexHeading: { text: string; underline: string }
   strong: { text: string }
 }
 
-// Line break placeholder value
+// Line break placeholder
 const BREAK = '__BREAK__'
 
 // Block-level
@@ -177,6 +180,7 @@ const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
 const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
 const REF_DEF = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const INLINE_IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
+const CODE = /(?:`(?<code>[^`].*?)`)/g
 // NOTE: links and reference links are parsed with the scanners, not regex
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
@@ -345,7 +349,7 @@ const BLOCK_RULES: BlockRule<any>[] = [
   paragraphRule, // fallback last
 ]
 
-const imgRule: InlineRule<'inlineImg'> = {
+const imgRule: InlineRule<'img'> = {
   name: 'img',
   regex: INLINE_IMG,
   handler(_match, _ctx, groups) {
@@ -379,7 +383,18 @@ const emRule: InlineRule<'em'> = {
   },
 }
 
-const INLINE_RULES: InlineRule<any>[] = [imgRule, strongRule, emRule]
+const codeRule: InlineRule<'code'> = {
+  name: 'em',
+  regex: CODE,
+  handler(_match, _ctx, group) {
+    return {
+      type: 'code',
+      code: group.code,
+    }
+  },
+}
+
+const INLINE_RULES: InlineRule<any>[] = [imgRule, strongRule, emRule, codeRule]
 
 /**
  * Extracts the groups from a regex match, typed according to the GroupMap.
@@ -746,11 +761,13 @@ function renderToken(token: Token): string {
       return `<li>${render(token.children)}</li>`
     case 'blockquote':
       return `<blockquote>${render(token.children)}</blockquote>`
+    case 'code':
+      return `<code>${esc(token.code)}</code>`
     case 'code_block': {
-      const langClass = token.lang ? ` class="language-${token.lang}"` : ''
-      return `<pre class="code"><code${langClass}>${esc(
-        token.value
-      )}</code></pre>`
+      const lang = token.lang ? ` ${token.lang}` : ''
+      const codeClass = token.lang ? ` class="language-${token.lang}"` : ''
+
+      return `<pre class="code${lang}"><code${codeClass}>${esc(token.value)}</code></pre>`
     }
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
@@ -767,6 +784,7 @@ function esc(str: string): string {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
 }
 
 export function barkdown(input: string, options: ParserOptions = {}): string {
