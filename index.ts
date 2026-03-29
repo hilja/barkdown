@@ -1,0 +1,654 @@
+type Token =
+  | BlockquoteToken
+  | BreakToken
+  | CodeBlockToken
+  | EmToken
+  | HeadingToken
+  | ImgToken
+  | InlineRootToken
+  | LinkToken
+  | ListItemToken
+  | ListToken
+  | ParagraphToken
+  | StrongToken
+  | TextToken
+
+interface BaseToken {
+  type: string
+}
+
+interface HeadingToken extends BaseToken {
+  type: 'heading'
+  depth: number
+  children: Token[]
+}
+
+interface CodeBlockToken extends BaseToken {
+  type: 'code_block'
+  lang?: string
+  value: string
+}
+
+interface BlockquoteToken extends BaseToken {
+  type: 'blockquote'
+  children: Token[]
+}
+
+interface ParagraphToken extends BaseToken {
+  type: 'paragraph'
+  children: Token[]
+}
+
+interface ListToken extends BaseToken {
+  type: 'list'
+  ordered: boolean
+  items: ListItemToken[]
+}
+
+interface ListItemToken extends BaseToken {
+  type: 'list_item'
+  children: Token[]
+}
+
+interface TextToken extends BaseToken {
+  type: 'text'
+  value: string
+}
+
+interface EmToken extends BaseToken {
+  type: 'em'
+  children: Token[]
+}
+
+interface StrongToken extends BaseToken {
+  type: 'strong'
+  children: Token[]
+}
+
+interface LinkToken extends BaseToken {
+  type: 'link'
+  href: string
+  children: Token[]
+}
+
+interface InlineRootToken extends BaseToken {
+  type: 'inline_root'
+  children: Token[]
+}
+
+interface ImgToken extends BaseToken {
+  type: 'img'
+  alt: string
+  src: string
+}
+
+type BreakToken = {
+  type: 'break'
+}
+
+type BlockRule<K extends keyof GroupMap> = {
+  name: string
+  regex: RegExp
+  match: (ctx: BlockContext) => RegExpExecArray | null
+  handler: (
+    match: RegExpExecArray,
+    ctx: BlockContext,
+    groups: GroupMap[K]
+  ) => {
+    token: Token
+    linesConsumed: number
+  }
+}
+
+type InlineRule<K extends keyof GroupMap> = {
+  name: string
+  regex: RegExp
+  handler: (
+    match: RegExpExecArray,
+    ctx: InlineContext,
+    groups: GroupMap[K]
+  ) => Token
+}
+
+interface BlockContext {
+  lines: string[]
+  index: number
+  refs: Record<string, string>
+  options: ParserOptions
+}
+
+interface InlineContext {
+  text: string
+  refs: Record<string, string>
+}
+
+type ParserOptions = {
+  inline?: boolean
+}
+
+// Thse correlate to the group names in the above regexes
+type GroupMap = {
+  atxHeading: { marks: string; text: string }
+  blockquote: { text: string }
+  codeBlock: { lang?: string; code: string }
+  em: { text: string }
+  img: { alt: string; src: string }
+  inlineImg: { alt: string; src: string }
+  linkInline: { label: string; href: string }
+  linkBlock: { label: string; href: string }
+  linkRef: { label: string; ref: string }
+  listItem: { indent: string; marker: string; text: string }
+  refDef: { id: string; href: string }
+  setexHeading: { text: string; underline: string }
+  strong: { text: string }
+}
+
+// Block-level
+const ATX_HEADING = /^(?<marks>#{1,6})\s+(?<text>.*)$/
+const SETEX_HEADING = /^(?<text>.*)\n(?<underline>=+|-+)$/
+const LIST_ITEM = /^(?<indent>\s*)(?<marker>[-*+]|\d+\.)\s+(?<text>.*)$/
+const BLOCKQUOTE = /^>\s+(?<text>.*)$/
+const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
+
+// Inline
+const LINK = /\[(?<label>.*?)\]\((?<href>.*?)\)/g
+const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
+const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
+const LINK_REF = /\[(?<label>.*?)\]\[(?<ref>.*?)\]/g
+const REF_DEF = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
+const INLINE_IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
+// const TRIM = /^\n+|\n+$/g
+
+const codeBlockRule: BlockRule<'codeBlock'> = {
+  name: 'code_block',
+  regex: CODE_BLOCK,
+  match(ctx) {
+    const remaining = ctx.lines.slice(ctx.index).join('\n')
+    const match = this.regex.exec(remaining)
+    if (match?.index === 0) return match
+    return null
+  },
+  handler(match, _, group) {
+    return {
+      token: {
+        type: 'code_block',
+        lang: group.lang,
+        value: group.code,
+      },
+      linesConsumed: match[0].split('\n').length,
+    }
+  },
+}
+
+const blockquoteRule: BlockRule<'blockquote'> = {
+  name: 'blockquote',
+  regex: BLOCKQUOTE,
+  match(ctx) {
+    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+  },
+  handler(_, ctx) {
+    const collected: string[] = []
+    let i = ctx.index
+
+    while (i < ctx.lines.length) {
+      const line = ctx.lines[i] ?? ''
+      const m = this.regex.exec(line)
+      if (!m) break
+
+      const group = m.groups as GroupMap['blockquote']
+      collected.push(group.text)
+
+      i++
+    }
+    const linesConsumed = i - ctx.index
+    // Safety guard
+    if (linesConsumed === 0) {
+      throw new Error('Blockquote rule consumed 0 lines')
+    }
+
+    const content = collected.join('\n')
+
+    return {
+      token: {
+        type: 'blockquote',
+        children: tokenizeInline(content, ctx.refs),
+      },
+      linesConsumed: i - ctx.index,
+    }
+  },
+}
+
+const atxHeadingRule: BlockRule<'atxHeading'> = {
+  name: 'atx_heading',
+  regex: ATX_HEADING,
+  match(ctx) {
+    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+  },
+  handler(_, ctx, group) {
+    return {
+      token: {
+        type: 'heading',
+        depth: group.marks.length,
+        children: tokenizeInline(group.text, ctx.refs),
+      },
+      linesConsumed: 1,
+    }
+  },
+}
+
+const setexHeadingRule: BlockRule<'setexHeading'> = {
+  name: 'setex_heading',
+  regex: SETEX_HEADING,
+  match(ctx) {
+    const line = ctx.lines[ctx.index] ?? ''
+    const next = ctx.lines[ctx.index + 1] ?? ''
+    return this.regex.exec(line + '\n' + next)
+  },
+  handler(_, ctx, group) {
+    return {
+      token: {
+        type: 'heading',
+        // Setex heading only have two levels
+        depth: group.underline[0] === '=' ? 1 : 2,
+        children: tokenizeInline(group.text, ctx.refs),
+      },
+      linesConsumed: 2,
+    }
+  },
+}
+
+const listRule: BlockRule<'listItem'> = {
+  name: 'list',
+  regex: LIST_ITEM,
+  match(ctx) {
+    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+  },
+  handler(_, { lines, index, refs }) {
+    const [token, nextIndex] = parseList(lines, index, refs)
+    return {
+      token,
+      linesConsumed: nextIndex - index,
+    }
+  },
+}
+
+const paragraphRule: BlockRule<any> = {
+  name: 'paragraph',
+  regex: /.*/,
+  match(ctx) {
+    const line = ctx.lines[ctx.index] ?? ''
+    if (line.trim() === '') return null
+    return this.regex.exec(line)
+  },
+  handler(_, ctx) {
+    const lines: string[] = []
+    let i = ctx.index
+
+    while (i < ctx.lines.length) {
+      const line = (ctx.lines[i] ?? '').trim()
+
+      if (line === '') {
+        // Only push break if not at end, line feed should not create <br />
+        const next = ctx.lines[i + 1]
+        if (next && next.trim() !== '') lines.push('__BREAK__')
+        i++
+        continue
+      }
+
+      lines.push(line)
+      i++
+    }
+
+    return {
+      token: {
+        // Handle inline rendering mode
+        type: ctx.options.inline ? 'inline_root' : 'paragraph',
+        // Process line breaks here
+        children: tokenizeInlineWithBreaks(lines, ctx.refs),
+      },
+      linesConsumed: i - ctx.index,
+    }
+  },
+}
+
+const BLOCK_RULES: BlockRule<any>[] = [
+  codeBlockRule, // must be first
+  // imgRule, // must come before link
+  // linkRule,
+  atxHeadingRule,
+  setexHeadingRule,
+  blockquoteRule, // must be here
+  listRule,
+  paragraphRule, // fallback last
+]
+
+const inlineImgRule: InlineRule<'inlineImg'> = {
+  name: 'img',
+  regex: INLINE_IMG,
+  handler(_match, _ctx, groups) {
+    return {
+      type: 'img',
+      alt: groups.alt,
+      src: groups.src,
+    }
+  },
+}
+
+const linkInlineRule: InlineRule<'linkInline'> = {
+  name: 'linkInline',
+  regex: LINK,
+  // match(ctx) {
+  //   return this.regex.exec(ctx.lines[ctx.index] ?? '')
+  // },
+  handler(_match, ctx, group) {
+    return {
+      type: 'link',
+      href: group.href,
+      children: tokenizeInline(group.label, ctx.refs),
+    }
+  },
+}
+
+const linkRefRule: InlineRule<'linkRef'> = {
+  name: 'link_ref',
+  regex: LINK_REF,
+  handler(match, ctx, group) {
+    const href = ctx.refs[group.ref]
+    if (!href) return { type: 'text', value: match[0] }
+    return {
+      type: 'link',
+      href,
+      children: tokenizeInline(group.label, ctx.refs),
+    }
+  },
+}
+
+const strongRule: InlineRule<'strong'> = {
+  name: 'strong',
+  regex: STRONG,
+  handler(_match, ctx, group) {
+    return {
+      type: 'strong',
+      children: tokenizeInline(group.text, ctx.refs),
+    }
+  },
+}
+
+const emRule: InlineRule<'em'> = {
+  name: 'em',
+  regex: EM,
+  handler(_match, ctx, group) {
+    return {
+      type: 'em',
+      children: tokenizeInline(group.text, ctx.refs),
+    }
+  },
+}
+
+const INLINE_RULES: InlineRule<any>[] = [
+  linkInlineRule,
+  inlineImgRule,
+  strongRule,
+  emRule,
+  linkRefRule,
+]
+
+/**
+ * Extracts the groups from a regex match, typed according to the GroupMap.
+ */
+function getGroups<K extends keyof GroupMap>(
+  match: RegExpExecArray | null
+): GroupMap[K] | null {
+  return (match?.groups as GroupMap[K] | undefined) ?? null
+}
+
+/**
+ * Trims trailing empty lines from a list of lines.
+ */
+function trimTrailingEmptyLines(lines: string[]): string[] {
+  let end = lines.length
+  while (end > 0 && (lines.at(-1) ?? '').trim() === '') end--
+  return lines.slice(0, end)
+}
+
+function tokenizeInlineWithBreaks(
+  lines: string[],
+  refs: Record<string, string>
+): Token[] {
+  const result: Token[] = []
+  const trimmedLines = trimTrailingEmptyLines(lines)
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+
+    // Handle breaks. The placeholder is set in `paragraphRule`
+    if (line === '__BREAK__') {
+      result.push({ type: 'break' })
+      continue
+    }
+
+    // Handle doble space line breaks
+    const hasHardBreak = line.endsWith('  ')
+    const cleanLine = hasHardBreak ? line.slice(0, -2) : line
+
+    result.push(...tokenizeInline(cleanLine, refs))
+    const isLast = i === trimmedLines.length - 1
+    if (!isLast && hasHardBreak) {
+      result.push({ type: 'break' })
+    }
+  }
+
+  return result
+}
+
+/**
+ * Tokenizes blocks of text, applying block rules from `BLOCK_RULES`.
+ */
+function tokenizeBlocks(
+  lines: string[],
+  refs: Record<string, string>,
+  options: ParserOptions
+): Token[] {
+  const tokens: Token[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    // Skip empty lines so we don't end up with empty p tags
+    if ((lines[i] || '').trim() === '') {
+      i++
+      continue
+    }
+
+    const ctx: BlockContext = { lines, index: i, refs, options }
+    let matched = false
+
+    // This is the meat
+    for (const rule of BLOCK_RULES) {
+      const match = rule.match(ctx)
+      if (!match) continue
+      const groups = match.groups as any // Typed in rule definitions
+      const { token, linesConsumed } = rule.handler(match, ctx, groups)
+
+      if (linesConsumed <= 0) {
+        throw new Error(`Rule "${rule.name}" did not consume lines`)
+      }
+
+      tokens.push(token)
+      i += linesConsumed
+      matched = true
+      break
+    }
+    // Safety fallback
+    if (!matched) i++
+  }
+
+  return tokens
+}
+
+/**
+ * Tokenizes inline text, applying inline rules from `INLINE_RULES`.
+ */
+function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
+  const tokens: Token[] = []
+  let cursor = 0
+
+  while (cursor < text.length) {
+    let matched = false
+
+    for (const rule of INLINE_RULES) {
+      // Clone the reged because inline regs are global and we loose the
+      // lastIndex and it end up with an infinite loop
+      const regex = new RegExp(rule.regex.source, rule.regex.flags)
+      regex.lastIndex = cursor
+      const match = regex.exec(text)
+      if (!match || match.index !== cursor) continue
+
+      const nextCursor = regex.lastIndex
+      // Must advance or risk an infinite loop
+      if (nextCursor <= cursor) {
+        throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
+      }
+
+      const groups = match.groups as any // Typed in rule definitions
+
+      tokens.push(rule.handler(match, { text, refs }, groups))
+      cursor = nextCursor
+      matched = true
+      break
+    }
+
+    if (!matched) {
+      tokens.push({ type: 'text', value: text[cursor]! })
+      cursor++
+    }
+  }
+
+  return tokens
+}
+
+type Stack = { indent: number; list: ListToken }
+
+function parseList(
+  lines: string[],
+  start: number,
+  refs: Record<string, string>
+): [ListToken, number] {
+  const root: ListToken = {
+    type: 'list',
+    ordered: /\d+\./.test(lines[start] ?? ''),
+    items: [],
+  }
+
+  const stack: Stack[] = [{ indent: 0, list: root }]
+  let i = start
+
+  while (i < lines.length) {
+    const line = lines[i] ?? ''
+    const group = getGroups<'listItem'>(LIST_ITEM.exec(line))
+    if (!group) break
+    const indent = group.indent.length
+
+    const item: ListItemToken = {
+      type: 'list_item',
+      children: tokenizeInline(group.text, refs),
+    }
+    const last = stack.at(-1)!
+
+    // Find correct nesting level
+    while (stack.length > 1 && indent < last.indent) {
+      stack.pop()
+    }
+
+    if (indent > last.indent) {
+      // create nested list
+      const newList: ListToken = {
+        type: 'list',
+        ordered: /\d+\./.test(group.marker),
+        items: [],
+      }
+
+      // const parentItem = last.list.items.at(last.list.items.length - 1)
+      const parentItem = last.list.items.at(-1)
+
+      if (parentItem) {
+        parentItem.children.push(newList)
+        stack.push({ indent, list: newList })
+      }
+    }
+
+    stack.at(-1)!.list.items.push(item)
+
+    i++
+  }
+
+  return [root, i]
+}
+
+function extractReferences(lines: string[]) {
+  const refs: Record<string, string> = {}
+  for (const line of lines) {
+    const group = getGroups<'refDef'>(REF_DEF.exec(line))
+    if (group) refs[group.id] = group.href
+  }
+  return refs
+}
+
+function render(tokens: Token[]): string {
+  return tokens.map(renderToken).join('')
+}
+
+function renderToken(token: Token): string {
+  switch (token.type) {
+    case 'heading':
+      return `<h${token.depth}>${render(token.children)}</h${token.depth}>`
+    case 'paragraph':
+      return `<p>${render(token.children)}</p>`
+    case 'break':
+      return '<br />'
+    case 'inline_root':
+      return render(token.children)
+    case 'strong':
+      return `<strong>${render(token.children)}</strong>`
+    case 'em':
+      return `<em>${render(token.children)}</em>`
+    case 'text':
+      return token.value
+    case 'link':
+      return `<a href="${esc(token.href)}">${render(token.children)}</a>`
+    case 'img':
+      return `<img src="${esc(token.src)}" alt="${esc(token.alt)}" />`
+    case 'list_item':
+      return `<li>${render(token.children)}</li>`
+    case 'blockquote':
+      return `<blockquote>${render(token.children)}</blockquote>`
+    case 'code_block': {
+      const langClass = token.lang ? ` class="language-${token.lang}"` : ''
+      return `<pre class="code"><code${langClass}>${esc(
+        token.value
+      )}</code></pre>`
+    }
+    case 'list':
+      const tag = token.ordered ? 'ol' : 'ul'
+      return `<${tag}>${token.items
+        .map(i => `<li>${render(i.children)}</li>`)
+        .join('')}</${tag}>`
+    default:
+      return ''
+  }
+}
+
+function esc(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+export function barkdown(input: string, options: ParserOptions = {}): string {
+  const lines = input.split('\n')
+
+  const references = extractReferences(lines)
+  const tokens = tokenizeBlocks(lines, references, options)
+
+  return render(tokens)
+}

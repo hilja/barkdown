@@ -1,0 +1,36 @@
+{
+  "name": "barkdown",
+  "version": "0.1.0",
+  "description": "A small markdown parser",
+  "keywords": [
+    "markdown"
+  ],
+  "license": "ISC",
+  "author": "hilja",
+  "main": "index.js",
+  "scripts": {
+    "build": "tsgo",
+    "test": "vitest"
+  },
+  "devDependencies": {
+    "@typescript/native-preview": "7.0.0-dev.20260316.1",
+    "eslint-plugin-react-x": "3.0.0",
+    "oxfmt": "0.42.0",
+    "oxlint": "1.57.0",
+    "oxlint-tsgolint": "0.18.1",
+    "vitest": "4.1.2"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "10.33.0",
+      "onFail": "error"
+    },
+    "runtime": {
+      "name": "node",
+      "version": "24.14.0",
+      "onFail": "error"
+    }
+  },
+  "packageManager": "pnpm@10.33.0"
+}
