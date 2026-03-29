@@ -212,6 +212,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
   },
   handler(_, ctx) {
     const collected: string[] = []
+    const collectedLists: string[] = []
     let i = ctx.index
 
     while (i < ctx.lines.length) {
@@ -220,22 +221,31 @@ const blockquoteRule: BlockRule<'blockquote'> = {
       if (!match) break
 
       const group = match.groups as GroupMap['blockquote']
-      collected.push(group.text)
+
+      // Collect list items from `group.text`
+      if (LIST_ITEM.exec(group.text)) {
+        collectedLists.push(group.text)
+      } else {
+        collected.push(group.text)
+      }
 
       i++
     }
     const linesConsumed = i - ctx.index
+
     // Safety guard
     if (linesConsumed === 0) {
       throw new Error('Blockquote rule consumed 0 lines')
     }
 
-    const content = collected.join('\n')
-
     return {
       token: {
         type: 'blockquote',
-        children: tokenizeInline(content, ctx.refs),
+        children:
+          // If we got lists render the blocks
+          collectedLists.length > 0
+            ? tokenizeBlocks(collectedLists, ctx.refs, { inline: true })
+            : tokenizeInline(collected.join('\n'), ctx.refs),
       },
       linesConsumed: i - ctx.index,
     }

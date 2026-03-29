@@ -37,14 +37,12 @@ describe('barkdown', () => {
     )
   })
 
-  // oxlint-disable-next-line vitest/warn-todo
   it.todo('parses strinke through with ~~', () => {
     expect(barkdown('I ~~hate~~ tiny libraries')).toEqual(
       'I <s>hate</s> tiny libraries'
     )
   })
 
-  // oxlint-disable-next-line vitest/warn-todo
   it.todo('do not parse escaped markdown', () => {
     expect(barkdown('I \\_like_ tiny libraries')).toEqual(
       'I \\_like_ tiny libraries'
@@ -240,7 +238,6 @@ describe('barkdown', () => {
     )
   })
 
-  // oxlint-disable-next-line vitest/warn-todo
   it.todo('parses tabs as a code poetry block', () => {
     expect(barkdown('\tvar a = 1')).toEqual(
       '<pre class="code poetry"><code>var a = 1</code></pre>'
@@ -253,16 +250,111 @@ describe('barkdown', () => {
     )
   })
 
-  it('parses a block quote', () => {
+  it('parses a blockquote', () => {
     expect(barkdown('> To be or not to be')).toEqual(
       '<blockquote>To be or not to be</blockquote>'
     )
   })
 
-  // oxlint-disable-next-line vitest/warn-todo
-  it.todo('parses lists within block quotes', () => {
-    expect(barkdown('> - one\n> - two\n> - **three**\nhello')).toEqual(
-      '<blockquote><ul><li>one</li><li>two</li><li><strong>three</strong></li></ul></blockquote>\nhello'
+  it('inline formathing works in blockquotes', () => {
+    expect(barkdown('> To be or __not__ to be')).toEqual(
+      '<blockquote>To be or <strong>not</strong> to be</blockquote>'
     )
+  })
+
+  it.todo('parses nested block quotes', () => {
+    expect(barkdown('> Foo > Bar')).toEqual(
+      '<blockquote>Foo<blockquote<Bar></blockquote>'
+    )
+  })
+
+  it('parses lists within block quotes', () => {
+    const md = `
+> - one
+> - two
+> - **three**
+hello
+`
+    expect(barkdown(md, opts)).toEqual(
+      '<blockquote><ul><li>one</li><li>two</li><li><strong>three</strong></li></ul></blockquote>hello'
+    )
+  })
+
+  it('parses lists within block quotes in non-inline mode', () => {
+    const md = `
+> - one
+> - two
+> - **three**
+hello
+`
+    expect(barkdown(md)).toEqual(
+      '<blockquote><ul><li>one</li><li>two</li><li><strong>three</strong></li></ul></blockquote><p>hello</p>'
+    )
+  })
+
+  // horizontal rules (thematic break)
+  it.todo('should parse ---', () => {
+    expect(barkdown('foo\n\n---\nbar')).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n----\nbar')).toEqual('foo<hr />bar')
+    expect(barkdown('> foo\n\n---\nbar')).toEqual(
+      '<blockquote>foo</blockquote><hr />bar'
+    )
+  })
+
+  it.todo('should parse * * *', () => {
+    expect(barkdown('foo\n* * *\nbar')).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n* * * *\nbar')).toEqual('foo<hr />bar')
+    expect(barkdown('> foo\n\n* * *\nbar')).toEqual(
+      '<blockquote>foo</blockquote><hr />bar'
+    )
+  })
+
+  it('requires matching closers for formatting markers', () => {
+    expect(barkdown('*foo', opts)).toEqual('*foo')
+    expect(barkdown('_foo', opts)).toEqual('_foo')
+    expect(barkdown('**foo', opts)).toEqual('**foo')
+    expect(barkdown('__foo', opts)).toEqual('__foo')
+    expect(barkdown('foo*', opts)).toEqual('foo*')
+    expect(barkdown('foo_', opts)).toEqual('foo_')
+    expect(barkdown('foo**', opts)).toEqual('foo**')
+    expect(barkdown('foo__', opts)).toEqual('foo__')
+    expect(barkdown('[some **bold text](#winning)', opts)).toEqual(
+      '<a href="#winning">some **bold text</a>'
+    )
+    expect(barkdown('`foo', opts)).toEqual('`foo')
+  })
+
+  it('treats standalone formatting markers as literal text', () => {
+    expect(barkdown('*', opts)).toEqual('*')
+    expect(barkdown('_', opts)).toEqual('_')
+    expect(barkdown('**', opts)).toEqual('**')
+    expect(barkdown('__', opts)).toEqual('__')
+    expect(barkdown('>', opts)).toEqual('>')
+    expect(barkdown('`', opts)).toEqual('`')
+  })
+
+  it('can parse the same markdown repeatedly without leaking regex state', () => {
+    const input = '> - one\n> - **two**\n\nI like tiny libraries\n---'
+    const expected =
+      '<blockquote><ul><li>one</li><li><strong>two</strong></li></ul></blockquote><h2>I like tiny libraries</h2>'
+
+    expect(barkdown(input)).toEqual(expected)
+    expect(barkdown(input)).toEqual(expected)
+    expect(barkdown(input)).toEqual(expected)
+  })
+
+  it('can parse nested markdown structures repeatedly', () => {
+    const input =
+      '# I like [tiny libraries]\n\n[tiny libraries]: https://github.com/developit/snarkdown'
+    const expected =
+      '<h1>I like <a href="https://github.com/developit/snarkdown">tiny libraries</a></h1>'
+
+    expect(Array.from({ length: 5 }, () => barkdown(input, opts))).toEqual([
+      expected,
+      expected,
+      expected,
+      expected,
+      expected,
+    ])
   })
 })
