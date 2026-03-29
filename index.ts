@@ -131,17 +131,19 @@ type BalancedResult = {
   end: number
 }
 
-type InlineLinkMatch = {
-  label: string
-  href: string
-  end: number
-}
-
-type InlineRefLinkMatch = {
-  label: string
-  ref: string
-  end: number
-}
+type ParsedLinkMatch =
+  | {
+      type: 'inline'
+      label: string
+      href: string
+      end: number
+    }
+  | {
+      type: 'reference'
+      label: string
+      ref: string
+      end: number
+    }
 
 // Thse correlate to the group names in the above regexes
 type GroupMap = {
@@ -430,44 +432,36 @@ function readBalanced(
   return undefined
 }
 
-function parseLinkAt(text: string, start: number): InlineLinkMatch | undefined {
-  if (text[start] !== '[') return
-
-  const label = readBalanced(text, start, '[', ']')
-  if (!label) return
-
-  if (text[label.end] !== '(') return
-
-  const href = readBalanced(text, label.end, '(', ')')
-  if (!href) return
-
-  return {
-    label: label.value,
-    href: href.value,
-    end: href.end,
-  }
-}
-
 function normalizeRefId(id: string): string {
   return id.trim().toLowerCase()
 }
 
-function parseRefLinkAt(
-  text: string,
-  start: number
-): InlineRefLinkMatch | undefined {
+function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[start] !== '[') return
 
-  // Find ref links `[World]`
   const label = readBalanced(text, start, '[', ']')
   if (!label) return
 
+  // Normal links
+  if (text[label.end] === '(') {
+    const href = readBalanced(text, label.end, '(', ')')
+    if (!href) return
+
+    return {
+      type: 'inline',
+      label: label.value,
+      href: href.value,
+      end: href.end,
+    }
+  }
+
+  // Ref links
   if (text[label.end] === '[') {
-    // Read from end of the label
     const ref = readBalanced(text, label.end, '[', ']')
     if (!ref) return
 
     return {
+      type: 'reference',
       label: label.value,
       ref: ref.value || label.value,
       end: ref.end,
@@ -475,9 +469,29 @@ function parseRefLinkAt(
   }
 
   return {
+    type: 'reference',
     label: label.value,
     ref: label.value,
     end: label.end,
+  }
+}
+
+function createLinkToken(
+  label: string,
+  href: string,
+  refs: Record<string, string>
+): LinkToken {
+  return {
+    type: 'link',
+    href,
+    children: tokenizeInline(label, refs),
+  }
+}
+
+function createTextToken(value: string): TextToken {
+  return {
+    type: 'text',
+    value,
   }
 }
 
@@ -572,39 +586,39 @@ function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
   while (cursor < text.length) {
     let matched = false
 
-    // Parse links with scanners, not regex. This way we can better handle
-    // nested inline content like images inside link labels
+    // Try the scanner first so nested labels like `[![](a.png)](url)` work.
     if (text[cursor] === '[') {
       const link = parseLinkAt(text, cursor)
-      if (link) {
-        tokens.push({
-          type: 'link',
-          href: link.href,
-          children: tokenizeInline(link.label, refs),
-        })
+
+      // A bare `[` is just text, not a link.
+      if (!link) {
+        tokens.push(createTextToken(text[cursor]!))
+        cursor++
+        continue
+      }
+
+      // Reference links look up their href from collected definitions.
+      if (link.type === 'reference') {
+        // Find href for the ref link.
+        const href = refs[normalizeRefId(link.ref)]
+
+        // Unknown references are emitted as plain text.
+        if (!href) {
+          tokens.push(createTextToken(text.slice(cursor, link.end)))
+          cursor = link.end
+          continue
+        }
+
+        // Assemble the resolved reference link.
+        tokens.push(createLinkToken(link.label, href, refs))
         cursor = link.end
         continue
       }
 
-      // Handle ref links
-      const refLink = parseRefLinkAt(text, cursor)
-      if (refLink) {
-        const href = refs[normalizeRefId(refLink.ref)]
-        tokens.push(
-          href
-            ? {
-                type: 'link',
-                href,
-                children: tokenizeInline(refLink.label, refs),
-              }
-            : {
-                type: 'text',
-                value: text.slice(cursor, refLink.end),
-              }
-        )
-        cursor = refLink.end
-        continue
-      }
+      // Inline links already contain their href directly.
+      tokens.push(createLinkToken(link.label, link.href, refs))
+      cursor = link.end
+      continue
     }
 
     // Parse rest of the rules with regex
@@ -631,7 +645,7 @@ function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
     }
 
     if (!matched) {
-      tokens.push({ type: 'text', value: text[cursor]! })
+      tokens.push(createTextToken(text[cursor]!))
       cursor++
     }
   }
