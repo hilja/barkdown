@@ -210,7 +210,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
   match(ctx) {
     return this.regex.exec(ctx.lines[ctx.index] ?? '')
   },
-  handler(_, ctx) {
+  handler(_match, ctx) {
     const collected: string[] = []
     const collectedLists: string[] = []
     let i = ctx.index
@@ -258,7 +258,7 @@ const atxHeadingRule: BlockRule<'atxHeading'> = {
   match(ctx) {
     return this.regex.exec(ctx.lines[ctx.index] ?? '')
   },
-  handler(_, ctx, group) {
+  handler(_match, ctx, group) {
     return {
       token: {
         type: 'heading',
@@ -278,7 +278,7 @@ const setexHeadingRule: BlockRule<'setexHeading'> = {
     const next = ctx.lines[ctx.index + 1] ?? ''
     return this.regex.exec(line + '\n' + next)
   },
-  handler(_, ctx, group) {
+  handler(_match, ctx, group) {
     return {
       token: {
         type: 'heading',
@@ -297,7 +297,7 @@ const listRule: BlockRule<'listItem'> = {
   match(ctx) {
     return this.regex.exec(ctx.lines[ctx.index] ?? '')
   },
-  handler(_, { lines, index, refs }) {
+  handler(_match, { lines, index, refs }) {
     const [token, nextIndex] = parseList(lines, index, refs)
     return {
       token,
