@@ -126,6 +126,17 @@ type ParserOptions = {
   inline?: boolean
 }
 
+type BalancedResult = {
+  value: string
+  end: number
+}
+
+type InlineLinkMatch = {
+  label: string
+  href: string
+  end: number
+}
+
 // Thse correlate to the group names in the above regexes
 type GroupMap = {
   atxHeading: { marks: string; text: string }
@@ -151,13 +162,12 @@ const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
 
 // Inline
-const LINK = /\[(?<label>.*?)\]\((?<href>.*?)\)/g
 const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
 const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
 const LINK_REF = /\[(?<label>.*?)\]\[(?<ref>.*?)\]/g
 const REF_DEF = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const INLINE_IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
-// const TRIM = /^\n+|\n+$/g
+// NOTE: links are not parsed with regex
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
@@ -192,10 +202,10 @@ const blockquoteRule: BlockRule<'blockquote'> = {
 
     while (i < ctx.lines.length) {
       const line = ctx.lines[i] ?? ''
-      const m = this.regex.exec(line)
-      if (!m) break
+      const match = this.regex.exec(line)
+      if (!match) break
 
-      const group = m.groups as GroupMap['blockquote']
+      const group = match.groups as GroupMap['blockquote']
       collected.push(group.text)
 
       i++
@@ -285,12 +295,14 @@ const paragraphRule: BlockRule<any> = {
     let i = ctx.index
 
     while (i < ctx.lines.length) {
-      const line = (ctx.lines[i] ?? '').trim()
+      const line = ctx.lines[i] ?? ''
 
-      if (line === '') {
+      if (line.trim() === '') {
         // Only push break if not at end, line feed should not create <br />
         const next = ctx.lines[i + 1]
-        if (next && next.trim() !== '') lines.push('__BREAK__')
+        if (next && next.trim() !== '') {
+          lines.push('__BREAK__')
+        }
         i++
         continue
       }
@@ -313,8 +325,6 @@ const paragraphRule: BlockRule<any> = {
 
 const BLOCK_RULES: BlockRule<any>[] = [
   codeBlockRule, // must be first
-  // imgRule, // must come before link
-  // linkRule,
   atxHeadingRule,
   setexHeadingRule,
   blockquoteRule, // must be here
@@ -322,7 +332,7 @@ const BLOCK_RULES: BlockRule<any>[] = [
   paragraphRule, // fallback last
 ]
 
-const inlineImgRule: InlineRule<'inlineImg'> = {
+const imgRule: InlineRule<'inlineImg'> = {
   name: 'img',
   regex: INLINE_IMG,
   handler(_match, _ctx, groups) {
@@ -330,21 +340,6 @@ const inlineImgRule: InlineRule<'inlineImg'> = {
       type: 'img',
       alt: groups.alt,
       src: groups.src,
-    }
-  },
-}
-
-const linkInlineRule: InlineRule<'linkInline'> = {
-  name: 'linkInline',
-  regex: LINK,
-  // match(ctx) {
-  //   return this.regex.exec(ctx.lines[ctx.index] ?? '')
-  // },
-  handler(_match, ctx, group) {
-    return {
-      type: 'link',
-      href: group.href,
-      children: tokenizeInline(group.label, ctx.refs),
     }
   },
 }
@@ -386,8 +381,7 @@ const emRule: InlineRule<'em'> = {
 }
 
 const INLINE_RULES: InlineRule<any>[] = [
-  linkInlineRule,
-  inlineImgRule,
+  imgRule,
   strongRule,
   emRule,
   linkRefRule,
@@ -409,6 +403,60 @@ function trimTrailingEmptyLines(lines: string[]): string[] {
   let end = lines.length
   while (end > 0 && (lines.at(-1) ?? '').trim() === '') end--
   return lines.slice(0, end)
+}
+
+/**
+ * Balanced-delimiter scanner. Reads a balanced block of text between `open` and
+ * `close` characters, handling nested occurrences of `open` and `close`
+ * gracefully
+ */
+function readBalanced(
+  text: string,
+  start: number,
+  open: string,
+  close: string
+): BalancedResult | undefined {
+  if (text[start] !== open) return
+  let depth = 0
+
+  for (let i = start; i < text.length; i++) {
+    const char = text[i]
+    // Move along if escape char
+    if (char === '\\') {
+      i++
+      continue
+    }
+
+    if (char === open) depth++
+    else if (char === close) depth--
+
+    if (depth === 0) {
+      return {
+        value: text.slice(start + 1, i),
+        end: i + 1,
+      }
+    }
+  }
+
+  return undefined
+}
+
+function parseLinkAt(text: string, start: number): InlineLinkMatch | undefined {
+  if (text[start] !== '[') return
+
+  const label = readBalanced(text, start, '[', ']')
+  if (!label) return
+
+  if (text[label.end] !== '(') return
+
+  const href = readBalanced(text, label.end, '(', ')')
+  if (!href) return
+
+  return {
+    label: label.value,
+    href: href.value,
+    end: href.end,
+  }
 }
 
 function tokenizeInlineWithBreaks(
@@ -453,7 +501,7 @@ function tokenizeBlocks(
   let i = 0
 
   while (i < lines.length) {
-    // Skip empty lines so we don't end up with empty p tags
+    // Skip empty lines in the beginning and end so we don't get empty p tags
     if ((lines[i] || '').trim() === '') {
       i++
       continue
@@ -478,7 +526,8 @@ function tokenizeBlocks(
       matched = true
       break
     }
-    // Safety fallback
+
+    // Safety fallback, move the tokenizer along even if nothing matched
     if (!matched) i++
   }
 
@@ -495,9 +544,25 @@ function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
   while (cursor < text.length) {
     let matched = false
 
+    // Parse links with a scanner, not regex. This way we can better handle
+    // images inside links
+    if (text[cursor] === '[') {
+      const link = parseLinkAt(text, cursor)
+      if (link) {
+        tokens.push({
+          type: 'link',
+          href: link.href,
+          children: tokenizeInline(link.label, refs),
+        })
+        cursor = link.end
+        continue
+      }
+    }
+
+    // Parse with regex
     for (const rule of INLINE_RULES) {
-      // Clone the reged because inline regs are global and we loose the
-      // lastIndex and it end up with an infinite loop
+      // Clone, because inline regs are global and we loose the lastIndex and it
+      // end up with an infinite loop
       const regex = new RegExp(rule.regex.source, rule.regex.flags)
       regex.lastIndex = cursor
       const match = regex.exec(text)
@@ -560,16 +625,14 @@ function parseList(
     }
 
     if (indent > last.indent) {
-      // create nested list
+      // Create nested list
       const newList: ListToken = {
         type: 'list',
         ordered: /\d+\./.test(group.marker),
         items: [],
       }
 
-      // const parentItem = last.list.items.at(last.list.items.length - 1)
       const parentItem = last.list.items.at(-1)
-
       if (parentItem) {
         parentItem.children.push(newList)
         stack.push({ indent, list: newList })

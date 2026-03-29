@@ -133,13 +133,12 @@ describe('barkdown', () => {
     )
   })
 
-  // oxlint-disable-next-line vitest/warn-todo
-  it.todo('parses images within links', () => {
-    expect(barkdown('[![](toc.png)](#toc)')).toEqual(
-      '<a href="#toc"><img src="toc.png" alt=""></a>'
+  it('parses images within links', () => {
+    expect(barkdown('[![](toc.png)](#toc)', opts)).toEqual(
+      '<a href="#toc"><img src="toc.png" alt="" /></a>'
     )
-    expect(barkdown('[![a](a.png)](#a) [![b](b.png)](#b)')).toEqual(
-      '<a href="#a"><img src="a.png" alt="a"></a> <a href="#b"><img src="b.png" alt="b"></a>'
+    expect(barkdown('[![a](a.png)](#a) [![b](b.png)](#b)', opts)).toEqual(
+      '<a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a>'
     )
   })
 })
