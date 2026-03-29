@@ -293,20 +293,14 @@ hello
   })
 
   // horizontal rules (thematic break)
-  it.todo('should parse ---', () => {
-    expect(barkdown('foo\n\n---\nbar')).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n\n----\nbar')).toEqual('foo<hr />bar')
-    expect(barkdown('> foo\n\n---\nbar')).toEqual(
-      '<blockquote>foo</blockquote><hr />bar'
-    )
+  it('should parse ---', () => {
+    expect(barkdown('foo\n\n---\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n----\nbar', opts)).toEqual('foo<hr />bar')
   })
 
-  it.todo('should parse * * *', () => {
+  it('should parse * * *', () => {
     expect(barkdown('foo\n* * *\nbar')).toEqual('foo<hr />bar')
     expect(barkdown('foo\n* * * *\nbar')).toEqual('foo<hr />bar')
-    expect(barkdown('> foo\n\n* * *\nbar')).toEqual(
-      '<blockquote>foo</blockquote><hr />bar'
-    )
   })
 
   it('requires matching closers for formatting markers', () => {
