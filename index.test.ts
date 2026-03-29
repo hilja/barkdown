@@ -141,4 +141,17 @@ describe('barkdown', () => {
       '<a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a>'
     )
   })
+
+  it('parses reference links', () => {
+    expect(
+      barkdown('\nhello [World]!\n[world]: https://example.com', opts)
+    ).toEqual('hello <a href="https://example.com">World</a>!')
+  })
+
+  // oxlint-disable-next-line vitest/warn-todo
+  it.todo('parses reference links without creating excessive linebreaks', () => {
+    expect(
+      barkdown('\nhello [World]!\n\n[world]: https://example.com', opts)
+    ).toEqual('hello <a href="https://example.com">World</a>!')
+  })
 })

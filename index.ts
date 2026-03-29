@@ -137,6 +137,12 @@ type InlineLinkMatch = {
   end: number
 }
 
+type InlineRefLinkMatch = {
+  label: string
+  ref: string
+  end: number
+}
+
 // Thse correlate to the group names in the above regexes
 type GroupMap = {
   atxHeading: { marks: string; text: string }
@@ -164,10 +170,9 @@ const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
 // Inline
 const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
 const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
-const LINK_REF = /\[(?<label>.*?)\]\[(?<ref>.*?)\]/g
 const REF_DEF = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const INLINE_IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
-// NOTE: links are not parsed with regex
+// NOTE: links and reference links are parsed with the scanners, not regex
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
@@ -297,6 +302,9 @@ const paragraphRule: BlockRule<any> = {
     while (i < ctx.lines.length) {
       const line = ctx.lines[i] ?? ''
 
+      // Ref links are parsed with the scanner
+      if (getGroups<'refDef'>(REF_DEF.exec(line))) break
+
       if (line.trim() === '') {
         // Only push break if not at end, line feed should not create <br />
         const next = ctx.lines[i + 1]
@@ -344,20 +352,6 @@ const imgRule: InlineRule<'inlineImg'> = {
   },
 }
 
-const linkRefRule: InlineRule<'linkRef'> = {
-  name: 'link_ref',
-  regex: LINK_REF,
-  handler(match, ctx, group) {
-    const href = ctx.refs[group.ref]
-    if (!href) return { type: 'text', value: match[0] }
-    return {
-      type: 'link',
-      href,
-      children: tokenizeInline(group.label, ctx.refs),
-    }
-  },
-}
-
 const strongRule: InlineRule<'strong'> = {
   name: 'strong',
   regex: STRONG,
@@ -380,12 +374,7 @@ const emRule: InlineRule<'em'> = {
   },
 }
 
-const INLINE_RULES: InlineRule<any>[] = [
-  imgRule,
-  strongRule,
-  emRule,
-  linkRefRule,
-]
+const INLINE_RULES: InlineRule<any>[] = [imgRule, strongRule, emRule]
 
 /**
  * Extracts the groups from a regex match, typed according to the GroupMap.
@@ -459,6 +448,39 @@ function parseLinkAt(text: string, start: number): InlineLinkMatch | undefined {
   }
 }
 
+function normalizeRefId(id: string): string {
+  return id.trim().toLowerCase()
+}
+
+function parseRefLinkAt(
+  text: string,
+  start: number
+): InlineRefLinkMatch | undefined {
+  if (text[start] !== '[') return
+
+  // Find ref links `[World]`
+  const label = readBalanced(text, start, '[', ']')
+  if (!label) return
+
+  if (text[label.end] === '[') {
+    // Read from end of the label
+    const ref = readBalanced(text, label.end, '[', ']')
+    if (!ref) return
+
+    return {
+      label: label.value,
+      ref: ref.value || label.value,
+      end: ref.end,
+    }
+  }
+
+  return {
+    label: label.value,
+    ref: label.value,
+    end: label.end,
+  }
+}
+
 function tokenizeInlineWithBreaks(
   lines: string[],
   refs: Record<string, string>
@@ -507,6 +529,12 @@ function tokenizeBlocks(
       continue
     }
 
+    // Ref links are parsed with the scanner
+    if (getGroups<'refDef'>(REF_DEF.exec(lines[i] ?? ''))) {
+      i++
+      continue
+    }
+
     const ctx: BlockContext = { lines, index: i, refs, options }
     let matched = false
 
@@ -544,8 +572,8 @@ function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
   while (cursor < text.length) {
     let matched = false
 
-    // Parse links with a scanner, not regex. This way we can better handle
-    // images inside links
+    // Parse links with scanners, not regex. This way we can better handle
+    // nested inline content like images inside link labels
     if (text[cursor] === '[') {
       const link = parseLinkAt(text, cursor)
       if (link) {
@@ -557,9 +585,29 @@ function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
         cursor = link.end
         continue
       }
+
+      // Handle ref links
+      const refLink = parseRefLinkAt(text, cursor)
+      if (refLink) {
+        const href = refs[normalizeRefId(refLink.ref)]
+        tokens.push(
+          href
+            ? {
+                type: 'link',
+                href,
+                children: tokenizeInline(refLink.label, refs),
+              }
+            : {
+                type: 'text',
+                value: text.slice(cursor, refLink.end),
+              }
+        )
+        cursor = refLink.end
+        continue
+      }
     }
 
-    // Parse with regex
+    // Parse rest of the rules with regex
     for (const rule of INLINE_RULES) {
       // Clone, because inline regs are global and we loose the lastIndex and it
       // end up with an infinite loop
@@ -651,7 +699,7 @@ function extractReferences(lines: string[]) {
   const refs: Record<string, string> = {}
   for (const line of lines) {
     const group = getGroups<'refDef'>(REF_DEF.exec(line))
-    if (group) refs[group.id] = group.href
+    if (group) refs[normalizeRefId(group.id)] = group.href
   }
   return refs
 }
