@@ -270,16 +270,24 @@ describe('barkdown', () => {
     expect(barkdown('a `<">` b', o)).toEqual('a <code>&lt;&quot;&gt;</code> b')
   })
   it('code block with backticks', () => {
-    expect(
-      barkdown('```\nfunction codeBlocks() {\n\treturn "Foo";\n}\n```')
-    ).toEqual(
-      '<pre class="code"><code>function codeBlocks() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
+    expect(barkdown('```\nfunction code() {\n\treturn "Foo";\n}\n```')).toEqual(
+      '<pre class="code"><code>function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
     )
 
     expect(
-      barkdown('```js\nfunction codeBlocks() {\n\treturn "Foo";\n}\n```')
+      barkdown('```js\nfunction code() {\n\treturn "Foo";\n}\n```')
     ).toEqual(
-      '<pre class="code js"><code class="language-js">function codeBlocks() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
+      '<pre class="code js"><code class="language-js">function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
+    )
+  })
+  it('code block with tildes', () => {
+    expect(barkdown('~~~\nfunction code() {\n\treturn "Foo";\n}\n~~~')).toEqual(
+      '<pre class="code"><code>function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
+    )
+    expect(
+      barkdown('~~~js\nfunction code() {\n\treturn "Foo";\n}\n~~~')
+    ).toEqual(
+      '<pre class="code js"><code class="language-js">function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
     )
   })
   it.todo('code blocks with tabs', () => {

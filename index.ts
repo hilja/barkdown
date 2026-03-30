@@ -104,7 +104,8 @@ const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
-const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
+const CODE_BLOCK =
+  /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n\k<fence>/
 
 // Inline
 const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/g
