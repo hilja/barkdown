@@ -1,35 +1,24 @@
+// oxfmt-ignore
 type Token =
-  | BlockquoteToken
-  | BreakToken
-  | CodeBlockToken
-  | CodeToken
-  | EmToken
-  | HeadingToken
-  | HrToken
-  | ImgToken
-  | InlineRootToken
-  | LinkToken
-  | ListItemToken
-  | ListToken
-  | ParagraphToken
-  | StrongToken
-  | TextToken
+  | BlockquoteToken | BreakToken | CodeBlockToken | CodeToken | EmToken
+  | HeadingToken | HrToken | ImgToken | InlineRootToken | LinkToken
+  | ListItemToken | ListToken | ParagraphToken | StrongToken | TextToken
 
-type HeadingToken = { type: 'heading'; depth: number; children: Token[] }
-type CodeBlockToken = { type: 'code_block'; lang?: string; value: string }
 type BlockquoteToken = { type: 'blockquote'; children: Token[] }
-type ParagraphToken = { type: 'paragraph'; children: Token[] }
-type ListToken = { type: 'list'; ordered: boolean; items: ListItemToken[] }
-type ListItemToken = { type: 'list_item'; children: Token[] }
-type TextToken = { type: 'text'; value: string }
-type EmToken = { type: 'em'; children: Token[] }
-type StrongToken = { type: 'strong'; children: Token[] }
-type LinkToken = { type: 'link'; href: string; children: Token[] }
-type InlineRootToken = { type: 'inline_root'; children: Token[] }
-type ImgToken = { type: 'img'; alt: string; src: string }
-type CodeToken = { type: 'code'; code: string }
-type HrToken = { type: 'hr' }
 type BreakToken = { type: 'break' }
+type CodeBlockToken = { type: 'code_block'; lang?: string; value: string }
+type CodeToken = { type: 'code'; code: string }
+type EmToken = { type: 'em'; children: Token[] }
+type HeadingToken = { type: 'heading'; level: number; children: Token[] }
+type HrToken = { type: 'hr' }
+type ImgToken = { type: 'img'; alt: string; src: string }
+type InlineRootToken = { type: 'inline_root'; children: Token[] }
+type LinkToken = { type: 'link'; href: string; children: Token[] }
+type ListItemToken = { type: 'list_item'; children: Token[] }
+type ListToken = { type: 'list'; ordered: boolean; items: ListItemToken[] }
+type ParagraphToken = { type: 'paragraph'; children: Token[] }
+type StrongToken = { type: 'strong'; children: Token[] }
+type TextToken = { type: 'text'; value: string }
 
 type BlockRule<K extends keyof GroupMap> = {
   name: string
@@ -53,15 +42,16 @@ type InlineRule<K extends keyof GroupMap> = {
     groups: GroupMap[K]
   ) => Token
 }
+type Refs = Record<string, string>
 type BlockCtx = {
   lines: string[]
   index: number
-  refs: Record<string, string>
-  options: Opts
+  refs: Refs
+  opts: Opts
 }
 type InlineCtx = {
   text: string
-  refs: Record<string, string>
+  refs: Refs
 }
 type Opts = {
   inline?: boolean
@@ -123,8 +113,8 @@ const BLOCK_REGS = new RegExp(
 // Inline
 const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
 const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
-const REF_DEF = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
-const INLINE_IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
+const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
+const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
 const CODE = /(?:`(?<code>[^`].*?)`)/g
 // NOTE: links and reference links are parsed with the scanners, not regex
 
@@ -183,9 +173,9 @@ const blockquoteRule: BlockRule<'blockquote'> = {
       token: {
         type: 'blockquote',
         children:
-          // If we got lists render the blocks
+          // If we got block rules, render as blocks
           collectedBlocks.length > 0
-            ? tokenizeBlocks(collectedBlocks, ctx.refs, ctx.options)
+            ? tokenizeBlocks(collectedBlocks, ctx.refs, ctx.opts)
             : tokenizeInline(collectedQuotes.join('\n'), ctx.refs),
       },
       linesConsumed,
@@ -203,7 +193,7 @@ const atxHeadingRule: BlockRule<'atxHeading'> = {
     return {
       token: {
         type: 'heading',
-        depth: group.marks.length,
+        level: group.marks.length,
         children: tokenizeInline(group.text, ctx.refs),
       },
       linesConsumed: 1,
@@ -238,7 +228,7 @@ const setexHeadingRule: BlockRule<'setexHeading'> = {
       token: {
         type: 'heading',
         // Setex heading only have two levels
-        depth: group.underline[0] === '=' ? 1 : 2,
+        level: group.underline[0] === '=' ? 1 : 2,
         children: tokenizeInline(group.text, ctx.refs),
       },
       linesConsumed: 2,
@@ -277,9 +267,8 @@ const paragraphRule: BlockRule<any> = {
       const line = ctx.lines[i] ?? ''
 
       // Ref links are parsed with the scanner
-      if (REF_DEF.test(line)) break
-      // Stop before a thematic break so it can be parsed as its own block
-      if (HR.test(line)) break
+      // Stop before <hr> so it can be parsed as its own block
+      if (REF_LINK.test(line) || HR.test(line)) break
 
       // Empty line: \n, add a break, but not in the end, because line feed
       if (line.trim() === '') {
@@ -296,7 +285,7 @@ const paragraphRule: BlockRule<any> = {
     return {
       token: {
         // Handle inline rendering mode
-        type: ctx.options.inline ? 'inline_root' : 'paragraph',
+        type: ctx.opts.inline ? 'inline_root' : 'paragraph',
         // Process line breaks here
         children: tokenizeInlineWithBreaks(lines, ctx.refs),
       },
@@ -317,7 +306,7 @@ const BLOCK_RULES: BlockRule<any>[] = [
 
 const imgRule: InlineRule<'img'> = {
   name: 'img',
-  regex: INLINE_IMG,
+  regex: IMG,
   handler(_match, _ctx, groups) {
     return {
       type: 'img',
@@ -451,11 +440,7 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   }
 }
 
-function createLinkToken(
-  label: string,
-  href: string,
-  refs: Record<string, string>
-): LinkToken {
+function createLinkToken(label: string, href: string, refs: Refs): LinkToken {
   return {
     type: 'link',
     href,
@@ -470,10 +455,7 @@ function createTextToken(value: string): TextToken {
   }
 }
 
-function tokenizeInlineWithBreaks(
-  lines: string[],
-  refs: Record<string, string>
-): Token[] {
+function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
   const result: Token[] = []
   let seen = false
   let pendingBreaks = 0
@@ -509,11 +491,7 @@ function tokenizeInlineWithBreaks(
 /**
  * Tokenizes blocks of text, applying block rules from `BLOCK_RULES`.
  */
-function tokenizeBlocks(
-  lines: string[],
-  refs: Record<string, string>,
-  options: Opts
-): Token[] {
+function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   const tokens: Token[] = []
   let i = 0
 
@@ -521,12 +499,12 @@ function tokenizeBlocks(
     const line = lines[i] || ''
     // Skip empty lines in the beginning and end so we don't get empty p tags
     // Ref links are parsed with the scanner
-    if (line.trim() === '' || REF_DEF.test(line)) {
+    if (line.trim() === '' || REF_LINK.test(line)) {
       i++
       continue
     }
 
-    const ctx: BlockCtx = { lines, index: i, refs, options }
+    const ctx: BlockCtx = { lines, index: i, refs, opts }
     let matched = false
 
     for (const rule of BLOCK_RULES) {
@@ -554,7 +532,7 @@ function tokenizeBlocks(
 /**
  * Tokenizes inline text, applying inline rules from `INLINE_RULES`.
  */
-function tokenizeInline(text: string, refs: Record<string, string>): Token[] {
+function tokenizeInline(text: string, refs: Refs): Token[] {
   const tokens: Token[] = []
   let cursor = 0
 
@@ -633,7 +611,7 @@ type Stack = { indent: number; list: ListToken }
 function parseList(
   lines: string[],
   start: number,
-  refs: Record<string, string>
+  refs: Refs
 ): [ListToken, number] {
   const root: ListToken = {
     type: 'list',
@@ -685,9 +663,9 @@ function parseList(
 }
 
 function extractReferences(lines: string[]) {
-  const refs: Record<string, string> = {}
+  const refs: Refs = {}
   for (const line of lines) {
-    const group = getGroups<'refDef'>(REF_DEF.exec(line))
+    const group = getGroups<'refDef'>(REF_LINK.exec(line))
     if (group) refs[normalizeRefId(group.id)] = group.href
   }
   return refs
@@ -700,7 +678,7 @@ function render(tokens: Token[]): string {
 function renderToken(token: Token): string {
   switch (token.type) {
     case 'heading':
-      return `<h${token.depth}>${render(token.children)}</h${token.depth}>`
+      return `<h${token.level}>${render(token.children)}</h${token.level}>`
     case 'paragraph':
       return `<p>${render(token.children)}</p>`
     case 'hr':
@@ -728,13 +706,12 @@ function renderToken(token: Token): string {
     case 'code_block': {
       const lang = token.lang ? ` ${token.lang}` : ''
       const codeClass = token.lang ? ` class="language-${token.lang}"` : ''
-
       return `<pre class="code${lang}"><code${codeClass}>${esc(token.value)}</code></pre>`
     }
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
       return `<${tag}>${token.items
-        .map(i => `<li>${render(i.children)}</li>`)
+        .map(item => `<li>${render(item.children)}</li>`)
         .join('')}</${tag}>`
     default:
       return ''
@@ -749,11 +726,10 @@ function esc(str: string): string {
     .replaceAll('"', '&quot;')
 }
 
-export function barkdown(input: string, options: Opts = {}): string {
+export function barkdown(input: string, opts: Opts = {}): string {
   const lines = input.split('\n')
-
-  const references = extractReferences(lines)
-  const tokens = tokenizeBlocks(lines, references, options)
+  const refs = extractReferences(lines)
+  const tokens = tokenizeBlocks(lines, refs, opts)
 
   return render(tokens)
 }
