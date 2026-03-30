@@ -294,6 +294,10 @@ hello
 
   it('thematic breaks: ---', () => {
     expect(barkdown('foo\n\n---\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n---  \nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n   ---\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n- - -\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n   - - -\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n\n----\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('> foo\n\n---\nbar', opts)).toEqual(
       '<blockquote>foo</blockquote><hr />bar'
@@ -301,7 +305,10 @@ hello
   })
 
   it('thematic breaks: * * *', () => {
+    expect(barkdown('foo\n***\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n* * *\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n  * * *\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n   * * *   \nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n* * * *\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('> foo\n\n* * *\nbar', opts)).toEqual(
       '<blockquote>foo</blockquote><hr />bar'

@@ -101,7 +101,7 @@ const BREAK = '__BREAK__'
 
 // Block-level
 const ATX_HEADING = /^(?<marks>#{1,6})\s+(?<text>.*)$/
-const HR = /^(?<marker>-{3,}|\*(?:\s*\*){2,})$/
+const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const SETEX_HEADING = /^(?<text>.*)\n(?<underline>=+|-+)$/
 const LIST_ITEM = /^(?<indent>\s*)(?<marker>[-*+]|\d+\.)\s+(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
