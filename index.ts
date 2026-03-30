@@ -105,16 +105,6 @@ const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
-const BLOCK_REGS = new RegExp(
-  [
-    ATX.source,
-    HR.source,
-    SETEX.source,
-    LIST.source,
-    // BLOCKQUOTE.source,
-    CODE_BLOCK.source,
-  ].join('|')
-)
 
 // Inline
 const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/g
@@ -156,36 +146,25 @@ const blockquoteRule: BlockRule<'blockquote'> = {
   match(ctx) {
     return this.regex.exec(ctx.line)
   },
-  handler(_match, ctx) {
-    const collected: string[] = []
-    const collectedBlocks: string[] = []
-    let i = ctx.index
+  handler(_match, { index, lines, refs, opts }) {
+    const quotedLines: string[] = []
+    let i = index
 
-    while (i < ctx.lines.length) {
-      const match = this.regex.exec(ctx.lines[i] ?? '')
-      if (!match) break
+    while (i < lines.length) {
+      const match = this.regex.exec(lines[i] ?? '')
+      const group = getGroups<'blockquote'>(match)
+      if (!group) break
 
-      // Collect rules from `group.text`
-      const group = match.groups as GroupMap['blockquote']
-      if (BLOCK_REGS.test(group.text)) {
-        collectedBlocks.push(group.text)
-      } else {
-        collected.push(group.text)
-      }
-
+      quotedLines.push(group.text)
       i++
     }
 
     return {
       token: {
         type: 'blockquote',
-        children:
-          // If we got block rules, render as blocks
-          collectedBlocks.length > 0
-            ? tokenizeBlocks(collectedBlocks, ctx.refs, ctx.opts)
-            : tokenizeInline(collected.join('\n'), ctx.refs),
+        children: tokenizeBlockquote(quotedLines, refs, opts),
       },
-      linesConsumed: i - ctx.index,
+      linesConsumed: i - index,
     }
   },
 }
@@ -308,6 +287,64 @@ const BLOCK_RULES: BlockRule<any>[] = [
   setexRule,
   paragraphRule, // fallback last
 ]
+// Last one removed
+const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
+
+function makeBlockCtx(
+  lines: string[],
+  index: number,
+  refs: Refs,
+  opts: Opts
+): BlockCtx {
+  return {
+    index,
+    prev: lines[index - 1] || '',
+    line: lines[index] || '',
+    next: lines[index + 1] || '',
+    lines,
+    opts,
+    refs,
+  }
+}
+
+function matchBlock(ctx: BlockCtx, rules: BlockRule<any>[] = BLOCK_RULES) {
+  for (const rule of rules) {
+    const match = rule.match(ctx)
+    if (match) return rule.handler(match, ctx, match.groups)
+  }
+  return null
+}
+
+function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
+  const tokens: Token[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
+    if (block) {
+      tokens.push(block.token)
+      i += block.linesConsumed
+      continue
+    }
+
+    const inlineLines: string[] = []
+    while (i < lines.length) {
+      const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
+      if (block) break
+      inlineLines.push(lines[i] || '')
+      i++
+    }
+
+    if (inlineLines.length > 0) {
+      tokens.push({
+        type: 'inline_root',
+        children: tokenizeInline(inlineLines.join('\n'), refs),
+      })
+    }
+  }
+
+  return tokens
+}
 
 const imgRule: InlineRule<'img'> = {
   name: 'img',
@@ -511,36 +548,23 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   let i = 0
 
   while (i < lines.length) {
-    const line = lines[i] || ''
-    const next = lines[i + 1] || ''
-    const prev = lines[i - 1] || ''
+    const ctx = makeBlockCtx(lines, i, refs, opts)
+
     // Skip empty lines in the beginning and end so we don't get empty p tags
     // Ref links are parsed with the scanner
-    if (line.trim() === '' || REF_LINK.test(line)) {
+    if (ctx.line.trim() === '' || REF_LINK.test(ctx.line)) {
       i++
       continue
     }
 
-    const ctx: BlockCtx = { lines, index: i, refs, opts, line, next, prev }
-    let matched = false
-
-    for (const rule of BLOCK_RULES) {
-      const match = rule.match(ctx)
-      if (!match) continue
-      const { token, linesConsumed } = rule.handler(match, ctx, match.groups)
-
-      if (linesConsumed <= 0) {
-        throw new Error(`Rule "${rule.name}" did not consume lines`)
-      }
-
-      tokens.push(token)
-      i += linesConsumed
-      matched = true
-      break
+    const block = matchBlock(ctx)
+    if (!block) {
+      i++
+      continue
     }
 
-    // Fallback
-    if (!matched) i++
+    tokens.push(block.token)
+    i += block.linesConsumed
   }
 
   return tokens

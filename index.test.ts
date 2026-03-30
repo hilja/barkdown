@@ -328,6 +328,41 @@ hello
       '<blockquote><ul><li>one</li><li>two</li><li><strong>three</strong></li></ul></blockquote><p>hello</p>'
     )
   })
+  it('setex heading in blockquote', () => {
+    const md = `
+> Foo
+> ===
+> Bar`
+    expect(barkdown(md)).toEqual('<blockquote><h1>Foo</h1>Bar</blockquote>')
+  })
+  it('setex h2 in blockquote should not render an hr', () => {
+    const md = `
+> Foo
+> ---
+> Bar`
+    expect(barkdown(md)).toEqual('<blockquote><h2>Foo</h2>Bar</blockquote>')
+  })
+  it('code block in blockquote', () => {
+    const md = '> ```\n> const foo = "bar"\n> ```'
+    expect(barkdown(md)).toEqual(
+      '<blockquote><pre class="code"><code>const foo = &quot;bar&quot;</code></pre></blockquote>'
+    )
+  })
+  it('thematic break in blockquote', () => {
+    expect(barkdown('> ---')).toEqual('<blockquote><hr /></blockquote>')
+    expect(barkdown('> * * *')).toEqual('<blockquote><hr /></blockquote>')
+  })
+  it('mixed block rules in blockquote', () => {
+    const md =
+      '> Foo\n> ===\n> - one\n> - two\n> ```\n> const foo = "bar"\n> ```'
+    expect(barkdown(md)).toEqual(
+      '<blockquote><h1>Foo</h1><ul><li>one</li><li>two</li></ul><pre class="code"><code>const foo = &quot;bar&quot;</code></pre></blockquote>'
+    )
+  })
+  it('thematic break followed by setex heading in blockquote', () => {
+    const md = '> ---\n> Foo\n> ---'
+    expect(barkdown(md)).toEqual('<blockquote><hr /><h2>Foo</h2></blockquote>')
+  })
 
   /**
    * Thematic breaks
