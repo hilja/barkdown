@@ -79,7 +79,7 @@ type ParsedLinkMatch =
       ref: string
     }
 
-// Thse correlate to the group names in the regexes
+// These correlate to the group names in the regexes
 type GroupMap = {
   atx: { marks: string; text: string }
   blockquote: { text: string }
