@@ -47,9 +47,11 @@ type InlineRule<K extends keyof GroupMap> = {
 type Refs = Record<string, string>
 type BlockCtx = {
   index: number
+  prev: string
   line: string
   lines: string[]
   next: string
+  lines: string[]
   opts: Opts
   refs: Refs
 }
@@ -522,6 +524,7 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   while (i < lines.length) {
     const line = lines[i] || ''
     const next = lines[i + 1] || ''
+    const prev = lines[i - 1] || ''
     // Skip empty lines in the beginning and end so we don't get empty p tags
     // Ref links are parsed with the scanner
     if (line.trim() === '' || REF_LINK.test(line)) {
@@ -529,7 +532,7 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
       continue
     }
 
-    const ctx: BlockCtx = { lines, index: i, refs, opts, line, next }
+    const ctx: BlockCtx = { lines, index: i, refs, opts, line, next, prev }
     let matched = false
 
     for (const rule of BLOCK_RULES) {
