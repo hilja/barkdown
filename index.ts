@@ -49,7 +49,6 @@ type BlockCtx = {
   index: number
   prev: string
   line: string
-  lines: string[]
   next: string
   lines: string[]
   opts: Opts
@@ -139,7 +138,7 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
     if (match?.index === 0) return match
     return null
   },
-  handler(match, _, group) {
+  handler(match, _ctx, group) {
     return {
       token: {
         type: 'code_block',
@@ -158,7 +157,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
     return this.regex.exec(ctx.line)
   },
   handler(_match, ctx) {
-    const collectedQuotes: string[] = []
+    const collected: string[] = []
     const collectedBlocks: string[] = []
     let i = ctx.index
 
@@ -169,11 +168,11 @@ const blockquoteRule: BlockRule<'blockquote'> = {
 
       const group = match.groups as GroupMap['blockquote']
 
-      // Collect all blocks rules from `group.text`
+      // Collect all block rules from `group.text`
       if (BLOCK_REGS.test(group.text)) {
         collectedBlocks.push(group.text)
       } else {
-        collectedQuotes.push(group.text)
+        collected.push(group.text)
       }
 
       i++
@@ -188,7 +187,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
           // If we got block rules, render as blocks
           collectedBlocks.length > 0
             ? tokenizeBlocks(collectedBlocks, ctx.refs, ctx.opts)
-            : tokenizeInline(collectedQuotes.join('\n'), ctx.refs),
+            : tokenizeInline(collected.join('\n'), ctx.refs),
       },
       linesConsumed,
     }
@@ -237,7 +236,7 @@ const setexHeadingRule: BlockRule<'setexHeading'> = {
     return {
       token: {
         type: 'heading',
-        // Setex heading only have two levels
+        // Setex headings only have two levels
         level: group.underline[0] === '=' ? 1 : 2,
         children: tokenizeInline(group.text, ctx.refs),
       },
@@ -265,8 +264,7 @@ const paragraphRule: BlockRule<any> = {
   name: 'paragraph',
   regex: /.*/,
   match(ctx) {
-    if (ctx.line.trim() === '') return null
-    return this.regex.exec(ctx.line)
+    return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
   },
   handler(_match, ctx) {
     const lines: string[] = []
@@ -500,7 +498,7 @@ function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
       pendingBreaks--
     }
 
-    // Handle doble space line breaks
+    // Handle double space line breaks
     const hasHardBreak = line.endsWith('  ')
     const cleanLine = hasHardBreak ? line.slice(0, -2) : line
 
@@ -656,7 +654,6 @@ function parseList(
     ordered: /\d+\./.test(lines[start] ?? ''),
     items: [],
   }
-
   const stack: Stack[] = [{ indent: 0, list: root }]
   let i = start
 
@@ -693,7 +690,6 @@ function parseList(
     }
 
     stack.at(-1)!.list.items.push(item)
-
     i++
   }
 
