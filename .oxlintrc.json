@@ -125,10 +125,14 @@
     "unicorn/require-number-to-fixed-digits-argument": "error",
     "unicorn/throw-new-error": "error",
 
+    // This is too annoying
+    "jest/valid-title": "off",
+
     "vitest/consistent-vitest-vi": "error",
     "vitest/hoisted-apis-on-top": "error",
     "vitest/no-conditional-tests": "error",
     "vitest/no-disabled-tests": "off",
+    "vitest/no-focused-tests": "warn",
     "vitest/warn-todo": "off",
     "vitest/no-importing-vitest-globals": "error",
     "vitest/no-standalone-expect": "error",
