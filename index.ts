@@ -2,7 +2,8 @@
 type Token =
   | BlockquoteToken | BreakToken | CodeBlockToken | CodeToken | EmToken
   | HeadingToken | HrToken | ImgToken | InlineRootToken | LinkToken
-  | ListItemToken | ListToken | ParagraphToken | StrongToken | TextToken
+  | ListItemToken | ListToken | ParagraphToken | StrikeToken | StrongToken
+  | TextToken
 
 type BlockquoteToken = { type: 'blockquote'; children: Token[] }
 type BreakToken = { type: 'break' }
@@ -17,6 +18,7 @@ type LinkToken = { type: 'link'; href: string; children: Token[] }
 type ListItemToken = { type: 'list_item'; children: Token[] }
 type ListToken = { type: 'list'; ordered: boolean; items: ListItemToken[] }
 type ParagraphToken = { type: 'paragraph'; children: Token[] }
+type StrikeToken = { type: 'strike'; children: Token[] }
 type StrongToken = { type: 'strong'; children: Token[] }
 type TextToken = { type: 'text'; value: string }
 
@@ -88,6 +90,7 @@ type GroupMap = {
   listItem: { indent: string; marker: string; text: string }
   refDef: { id: string; href: string }
   setexHeading: { text: string; underline: string }
+  strike: { text: string }
   strong: { text: string }
 }
 
@@ -118,6 +121,7 @@ const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
 const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
 const CODE = /(?:`(?<code>[^`].*?)`)/g
+const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
 // NOTE: links and reference links are parsed with the scanners, not regex
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
@@ -348,7 +352,24 @@ const codeRule: InlineRule<'code'> = {
   },
 }
 
-const INLINE_RULES: InlineRule<any>[] = [imgRule, strongRule, emRule, codeRule]
+const strikeRule: InlineRule<'strike'> = {
+  name: 'strike',
+  regex: STRIKE,
+  handler(_match, ctx, group) {
+    return {
+      type: 'strike',
+      children: tokenizeInline(group.text, ctx.refs),
+    }
+  },
+}
+
+const INLINE_RULES: InlineRule<any>[] = [
+  imgRule,
+  strongRule,
+  emRule,
+  codeRule,
+  strikeRule,
+]
 
 /**
  * Extracts the groups from a regex match, typed according to the GroupMap.
@@ -687,6 +708,8 @@ function renderToken(token: Token): string {
       return render(token.children)
     case 'strong':
       return `<strong>${render(token.children)}</strong>`
+    case 'strike':
+      return `<s>${render(token.children)}</s>`
     case 'em':
       return `<em>${render(token.children)}</em>`
     case 'text':

@@ -37,8 +37,8 @@ describe('barkdown', () => {
     )
   })
 
-  it.todo('parses strinke through with ~~', () => {
-    expect(barkdown('I ~~hate~~ tiny libraries')).toEqual(
+  it('parses strinke through with ~~', () => {
+    expect(barkdown('I ~~hate~~ tiny libraries', opts)).toEqual(
       'I <s>hate</s> tiny libraries'
     )
   })
