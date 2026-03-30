@@ -37,7 +37,7 @@
       "formatter": [{ "language_server": { "name": "oxfmt" } }]
     },
     "TypeScript": {
-      "language_servers": ["tsgo", "oxlint", "oxfmt"],
+      "language_servers": ["tsgo", "oxlint", "oxfmt", "codebook"],
       "format_on_save": "on",
       "prettier": { "allowed": false },
       "formatter": [
@@ -46,7 +46,7 @@
       ]
     },
     "JavaScript": {
-      "language_servers": ["tsgo", "oxlint", "oxfmt"],
+      "language_servers": ["tsgo", "oxlint", "oxfmt", "codebook"],
       "format_on_save": "on",
       "prettier": { "allowed": false },
       "formatter": [
