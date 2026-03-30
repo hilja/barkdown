@@ -16,23 +16,23 @@ describe('barkdown', () => {
   /**
    * Inline tokens
    */
-  it('bold with **', () => {
+  it('bold: **', () => {
     expect(barkdown('Foo **bar** baz', o)).toEqual(
       'Foo <strong>bar</strong> baz'
     )
   })
-  it('bold with __', () => {
+  it('bold: __', () => {
     expect(barkdown('Foo __bar__ baz', o)).toEqual(
       'Foo <strong>bar</strong> baz'
     )
   })
-  it('italics with *', () => {
+  it('italics: *', () => {
     expect(barkdown('Foo *bar* baz', o)).toEqual('Foo <em>bar</em> baz')
   })
-  it('italics with _', () => {
+  it('italics: _', () => {
     expect(barkdown('Foo _bar_ baz', o)).toEqual('Foo <em>bar</em> baz')
   })
-  it('strinke through with ~~', () => {
+  it('strike through: ~~', () => {
     expect(barkdown('Foo ~~bar~~ baz', o)).toEqual('Foo <s>bar</s> baz')
   })
   it('ignores words with special formatting', () => {
@@ -70,7 +70,7 @@ describe('barkdown', () => {
   it('do not parse escaped markdown', () => {
     expect(barkdown('Foo \\_bar_ baz', o)).toEqual('Foo _bar_ baz')
   })
-  it('only first chacter in ** or __ should be escaped', () => {
+  it('only first char in ** or __ should be escaped', () => {
     expect(barkdown('Fo \\**bar** baz', o)).toEqual('Fo *<em>bar</em>* baz')
     expect(barkdown('Fo \\__bar__ baz', o)).toEqual('Fo _<em>bar</em>_ baz')
   })
@@ -89,6 +89,7 @@ describe('barkdown', () => {
   })
 
   it('setex h2 headings', () => {
+    // Not a thematic break
     expect(barkdown('Foo\n---')).toEqual('<h2>Foo</h2>')
     expect(barkdown('Foo\n- -', o)).toEqual('Foo- -')
     expect(barkdown('Foo\n-', o)).toEqual('<h2>Foo</h2>')
@@ -130,15 +131,10 @@ describe('barkdown', () => {
     expect(barkdown('## Foo bar baz')).toEqual('<h2>Foo bar baz</h2>')
   })
 
-  it('atx h2 headings', () => {
+  it('atx h3 headings', () => {
     expect(barkdown('### Foo bar baz')).toEqual('<h3>Foo bar baz</h3>')
   })
-
-  it('parses atx and keeps h tags if inline option is true', () => {
-    expect(barkdown('## Foo bar baz', o)).toEqual('<h2>Foo bar baz</h2>')
-  })
-
-  it('numbered heading text as headings (not as ordered lists)', () => {
+  it('numbered heading text renders headings (not ordered lists)', () => {
     expect(barkdown('# 1. I')).toEqual('<h1>1. I</h1>')
     expect(barkdown('## 2. Like')).toEqual('<h2>2. Like</h2>')
     expect(barkdown('### 2.1 Tiny')).toEqual('<h3>2.1 Tiny</h3>')
@@ -166,7 +162,7 @@ describe('barkdown', () => {
   })
   it('orphaned reference links as text', () => {
     expect(
-      barkdown('\nhello [World]!\n[worldx]: https://example.com', o)
+      barkdown('\nhello [World]!\n[world_x]: https://example.com', o)
     ).toEqual('hello [World]!')
   })
   it('reference links in non inline mode', () => {
@@ -174,7 +170,7 @@ describe('barkdown', () => {
       '<p>hello <a href="https://example.com">World</a>!</p>'
     )
   })
-  it('reference links without excessive lineb reaks', () => {
+  it('reference links without excessive linebreaks', () => {
     expect(
       barkdown('\nhello [World]!\n\n[world]: https://example.com', o)
     ).toEqual('hello <a href="https://example.com">World</a>!')
@@ -287,16 +283,30 @@ describe('barkdown', () => {
    * Blockquotes
    */
   it('blockquotes', () => {
-    expect(barkdown('> To be or not to be')).toEqual(
-      '<blockquote>To be or not to be</blockquote>'
+    expect(barkdown('> Foo bar baz')).toEqual(
+      '<blockquote>Foo bar baz</blockquote>'
+    )
+  })
+  it('blockquotes, multiline', () => {
+    expect(barkdown('> Foo\n> bar\n> baz')).toEqual(
+      '<blockquote>Foo\nbar\nbaz</blockquote>'
     )
   })
   it('inline formatting in blockquotes', () => {
-    expect(barkdown('> To be or __not__ to be')).toEqual(
-      '<blockquote>To be or <strong>not</strong> to be</blockquote>'
+    expect(barkdown('> Foo __bar__ baz')).toEqual(
+      '<blockquote>Foo <strong>bar</strong> baz</blockquote>'
     )
   })
-  it('lists within blockquotes', () => {
+  it('headings within blockquote', () => {
+    const md = `
+> # foo
+> ## bar
+> ### baz`
+    expect(barkdown(md)).toEqual(
+      '<blockquote><h1>foo</h1><h2>bar</h2><h3>baz</h3></blockquote>'
+    )
+  })
+  it('lists within blockquote', () => {
     const md = `
 > - one
 > - two
@@ -322,8 +332,9 @@ hello
   /**
    * Thematic breaks
    */
-  it('thematic breaks: ---', () => {
+  it('thematic break: ---', () => {
     expect(barkdown('foo\n\n---\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n---\nbar', o)).toEqual('<h2>foo</h2>bar') // Should be a heading
     expect(barkdown('foo\n\n---  \nbar', o)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n\n   ---\nbar', o)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n\n- - -\nbar', o)).toEqual('foo<hr />bar')
@@ -333,7 +344,7 @@ hello
       '<blockquote>foo</blockquote><hr />bar'
     )
   })
-  it('thematic breaks: * * *', () => {
+  it('thematic break: * * *', () => {
     expect(barkdown('foo\n***\nbar', o)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n* * *\nbar', o)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n  * * *\nbar', o)).toEqual('foo<hr />bar')

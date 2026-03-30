@@ -111,7 +111,7 @@ const BLOCK_REGS = new RegExp(
     HR.source,
     SETEX.source,
     LIST.source,
-    BLOCKQUOTE.source,
+    // BLOCKQUOTE.source,
     CODE_BLOCK.source,
   ].join('|')
 )
@@ -162,13 +162,11 @@ const blockquoteRule: BlockRule<'blockquote'> = {
     let i = ctx.index
 
     while (i < ctx.lines.length) {
-      const line = ctx.lines[i] ?? ''
-      const match = this.regex.exec(line)
+      const match = this.regex.exec(ctx.lines[i] ?? '')
       if (!match) break
 
+      // Collect rules from `group.text`
       const group = match.groups as GroupMap['blockquote']
-
-      // Collect all block rules from `group.text`
       if (BLOCK_REGS.test(group.text)) {
         collectedBlocks.push(group.text)
       } else {
@@ -177,8 +175,6 @@ const blockquoteRule: BlockRule<'blockquote'> = {
 
       i++
     }
-    const linesConsumed = i - ctx.index
-    if (linesConsumed === 0) throw new Error('Blockquote rule consumed 0 lines')
 
     return {
       token: {
@@ -189,7 +185,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
             ? tokenizeBlocks(collectedBlocks, ctx.refs, ctx.opts)
             : tokenizeInline(collected.join('\n'), ctx.refs),
       },
-      linesConsumed,
+      linesConsumed: i - ctx.index,
     }
   },
 }
