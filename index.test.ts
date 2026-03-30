@@ -290,9 +290,9 @@ describe('barkdown', () => {
       '<pre class="code js"><code class="language-js">function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
     )
   })
-  it.todo('code blocks with tabs', () => {
-    expect(barkdown('\tvar a = 1')).toEqual(
-      '<pre class="code poetry"><code>var a = 1</code></pre>'
+  it('indented code blocks', () => {
+    expect(barkdown("    var foo = 'bar'\n    var bar = 'foo'")).toEqual(
+      `<pre class="code"><code>var foo = 'bar'\nvar bar = 'foo'</code></pre>`
     )
   })
   it('escapes code blocks', () => {

@@ -88,6 +88,7 @@ type GroupMap = {
   em: { text: string }
   hr: { marker: string }
   img: { alt: string; src: string }
+  indentedCode: { code: string }
   listItem: { indent: string; marker: string; text: string }
   ref: { id: string; href: string }
   setex: { text: string; underline: string }
@@ -106,6 +107,7 @@ const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const CODE_BLOCK =
   /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n\k<fence>/
+const INDENTED_CODE = /^(?<code>(?:(?: {4}|\t).*(?:\n|$))+)/
 
 // Inline
 const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/g
@@ -135,6 +137,30 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
         type: 'code_block',
         lang: group.lang,
         value: group.code,
+      },
+      linesConsumed: match[0].split('\n').length,
+    }
+  },
+}
+
+const indentedCodeRule: BlockRule<'indentedCode'> = {
+  name: 'indented_code',
+  regex: INDENTED_CODE,
+  match(ctx) {
+    const remaining = ctx.lines.slice(ctx.index).join('\n')
+    const match = this.regex.exec(remaining)
+    if (match?.index === 0) return match
+    return null
+  },
+  handler(match, _ctx, group) {
+    return {
+      token: {
+        type: 'code_block',
+        value: group.code
+          .split('\n')
+          .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
+          .join('\n')
+          .replace(/\n$/, ''),
       },
       linesConsumed: match[0].split('\n').length,
     }
@@ -285,6 +311,7 @@ const paragraphRule: BlockRule<any> = {
 // otherwise an hr --- after a list turns the list into an h2
 const BLOCK_RULES: BlockRule<any>[] = [
   codeBlockRule, // must be first
+  indentedCodeRule,
   atxRule,
   hrRule,
   listRule, // before setex
