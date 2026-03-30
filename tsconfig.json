@@ -1,5 +1,5 @@
 {
-  "include": ["**/*.ts"],
+  "include": ["index.ts"],
   "exclude": ["**/node_modules", "dist/**"],
   // Ref: https://www.totaltypescript.com/tsconfig-cheat-sheet
   "compilerOptions": {
@@ -16,8 +16,6 @@
     "noImplicitAny": true,
     "noUncheckedIndexedAccess": true,
     "strict": true,
-    // "verbatimModuleSyntax": true,
-    // "allowImportingTsExtensions": true,
 
     // Transpiling
     "lib": ["ESNext", "DOM"],

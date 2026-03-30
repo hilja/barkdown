@@ -7,9 +7,15 @@
   ],
   "license": "ISC",
   "author": "hilja",
-  "main": "index.js",
+  "files": [
+    "dist/index.js"
+  ],
+  "main": "dist/index.js",
   "scripts": {
+    "buikd": "tsgo",
     "build": "tsgo",
+    "format": "oxfmt",
+    "lint": "oxlint --type-check",
     "test": "vitest"
   },
   "devDependencies": {
