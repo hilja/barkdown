@@ -273,7 +273,7 @@ const paragraphRule: BlockRule<any> = {
         // Handle inline rendering mode
         type: ctx.opts.inline ? 'inline_root' : 'paragraph',
         // Process line breaks here
-        children: tokenizeInlineWithBreaks(lines, ctx.refs),
+        children: tokenizeInlineWithBreaks(lines, ctx.refs, !ctx.opts.inline),
       },
       linesConsumed: i - ctx.index,
     }
@@ -511,7 +511,11 @@ function createTextToken(value: string): TextToken {
   }
 }
 
-function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
+function tokenizeInlineWithBreaks(
+  lines: string[],
+  refs: Refs,
+  preserveSoftBreaks = false
+): Token[] {
   const result: Token[] = []
   let seen = false
   let pendingBreaks = 0
@@ -525,9 +529,18 @@ function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
       continue
     }
 
+    let hadBreaks = false
     while (pendingBreaks > 0) {
       result.push({ type: 'break' })
       pendingBreaks--
+      hadBreaks = true
+    }
+
+    // Preserve soft line breaks only in block mode. Inline mode should keep
+    // the previous behavior where consecutive lines are concatenated unless
+    // there is an explicit hard break marker.
+    if (preserveSoftBreaks && seen && !hadBreaks) {
+      result.push(createTextToken('\n'))
     }
 
     // Handle double-space line breaks

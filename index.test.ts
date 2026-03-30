@@ -13,6 +13,10 @@ describe('barkdown', () => {
     const md = `Foo\n\nBar\n\nBaz`
     expect(barkdown(md)).toEqual('<p>Foo</p><p>Bar</p><p>Baz</p>')
   })
+  it('don’t wrap \n lines to paragraph', () => {
+    const md = `Foo\nBar\nBaz`
+    expect(barkdown(md)).toEqual('<p>Foo\nBar\nBaz</p>')
+  })
   it('does not wrap to a paragraph if inline option', () => {
     const md = `Foo\n\nbar\n\nbaz`
     expect(barkdown(md, o)).toEqual('Foo<br />bar<br />baz')
