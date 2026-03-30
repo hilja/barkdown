@@ -44,34 +44,36 @@ type InlineRule<K extends keyof GroupMap> = {
 }
 type Refs = Record<string, string>
 type BlockCtx = {
-  lines: string[]
   index: number
-  refs: Refs
+  line: string
+  lines: string[]
+  next: string
   opts: Opts
+  refs: Refs
 }
 type InlineCtx = {
-  text: string
   refs: Refs
+  text: string
 }
 type Opts = {
   inline?: boolean
 }
 type BalancedResult = {
-  value: string
   end: number
+  value: string
 }
 type ParsedLinkMatch =
   | {
       type: 'inline'
-      label: string
-      href: string
       end: number
+      href: string
+      label: string
     }
   | {
       type: 'reference'
+      end: number
       label: string
       ref: string
-      end: number
     }
 
 // Thse correlate to the group names in the above regexes
@@ -143,7 +145,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
   name: 'blockquote',
   regex: BLOCKQUOTE,
   match(ctx) {
-    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+    return this.regex.exec(ctx.line)
   },
   handler(_match, ctx) {
     const collectedQuotes: string[] = []
@@ -187,7 +189,7 @@ const atxHeadingRule: BlockRule<'atxHeading'> = {
   name: 'atx_heading',
   regex: ATX_HEADING,
   match(ctx) {
-    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+    return this.regex.exec(ctx.line)
   },
   handler(_match, ctx, group) {
     return {
@@ -205,7 +207,7 @@ const hrRule: BlockRule<'hr'> = {
   name: 'hr',
   regex: HR,
   match(ctx) {
-    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+    return this.regex.exec(ctx.line)
   },
   handler() {
     return {
@@ -219,9 +221,7 @@ const setexHeadingRule: BlockRule<'setexHeading'> = {
   name: 'setex_heading',
   regex: SETEX_HEADING,
   match(ctx) {
-    const line = ctx.lines[ctx.index] ?? ''
-    const next = ctx.lines[ctx.index + 1] ?? ''
-    return this.regex.exec(line + '\n' + next)
+    return this.regex.exec(ctx.line + '\n' + ctx.next)
   },
   handler(_match, ctx, group) {
     return {
@@ -240,7 +240,7 @@ const listRule: BlockRule<'listItem'> = {
   name: 'list',
   regex: LIST_ITEM,
   match(ctx) {
-    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+    return this.regex.exec(ctx.line)
   },
   handler(_match, { lines, index, refs }) {
     const [token, nextIndex] = parseList(lines, index, refs)
@@ -255,9 +255,8 @@ const paragraphRule: BlockRule<any> = {
   name: 'paragraph',
   regex: /.*/,
   match(ctx) {
-    const line = ctx.lines[ctx.index] ?? ''
-    if (line.trim() === '') return null
-    return this.regex.exec(line)
+    if (ctx.line.trim() === '') return null
+    return this.regex.exec(ctx.line)
   },
   handler(_match, ctx) {
     const lines: string[] = []
@@ -497,6 +496,7 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
 
   while (i < lines.length) {
     const line = lines[i] || ''
+    const next = lines[i + 1] || ''
     // Skip empty lines in the beginning and end so we don't get empty p tags
     // Ref links are parsed with the scanner
     if (line.trim() === '' || REF_LINK.test(line)) {
@@ -504,7 +504,7 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
       continue
     }
 
-    const ctx: BlockCtx = { lines, index: i, refs, opts }
+    const ctx: BlockCtx = { lines, index: i, refs, opts, line, next }
     let matched = false
 
     for (const rule of BLOCK_RULES) {
@@ -589,9 +589,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
       }
 
-      const groups = match.groups as any // Typed in rule definitions
-
-      tokens.push(rule.handler(match, { text, refs }, groups))
+      tokens.push(rule.handler(match, { text, refs }, match.groups))
       cursor = nextCursor
       matched = true
       break
