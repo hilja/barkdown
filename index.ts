@@ -5,6 +5,7 @@ type Token =
   | CodeToken
   | EmToken
   | HeadingToken
+  | HrToken
   | ImgToken
   | InlineRootToken
   | LinkToken
@@ -88,6 +89,10 @@ interface CodeToken extends BaseToken {
   code: string
 }
 
+type HrToken = {
+  type: 'hr'
+}
+
 type BreakToken = {
   type: 'break'
 }
@@ -158,6 +163,7 @@ type GroupMap = {
   code: { code: string }
   codeBlock: { lang?: string; code: string }
   em: { text: string }
+  hr: { marker: string }
   img: { alt: string; src: string }
   listItem: { indent: string; marker: string; text: string }
   refDef: { id: string; href: string }
@@ -170,6 +176,7 @@ const BREAK = '__BREAK__'
 
 // Block-level
 const ATX_HEADING = /^(?<marks>#{1,6})\s+(?<text>.*)$/
+const HR = /^(?<marker>-{3,}|\*(?:\s*\*){2,})$/
 const SETEX_HEADING = /^(?<text>.*)\n(?<underline>=+|-+)$/
 const LIST_ITEM = /^(?<indent>\s*)(?<marker>[-*+]|\d+\.)\s+(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
@@ -270,6 +277,20 @@ const atxHeadingRule: BlockRule<'atxHeading'> = {
   },
 }
 
+const hrRule: BlockRule<'hr'> = {
+  name: 'hr',
+  regex: HR,
+  match(ctx) {
+    return this.regex.exec(ctx.lines[ctx.index] ?? '')
+  },
+  handler() {
+    return {
+      token: { type: 'hr' },
+      linesConsumed: 1,
+    }
+  },
+}
+
 const setexHeadingRule: BlockRule<'setexHeading'> = {
   name: 'setex_heading',
   regex: SETEX_HEADING,
@@ -314,7 +335,7 @@ const paragraphRule: BlockRule<any> = {
     if (line.trim() === '') return null
     return this.regex.exec(line)
   },
-  handler(_, ctx) {
+  handler(_match, ctx) {
     const lines: string[] = []
     let i = ctx.index
 
@@ -322,14 +343,14 @@ const paragraphRule: BlockRule<any> = {
       const line = ctx.lines[i] ?? ''
 
       // Ref links are parsed with the scanner
-      if (getGroups<'refDef'>(REF_DEF.exec(line))) break
+      if (REF_DEF.test(line)) break
+      // Stop before a thematic break so it can be parsed as its own block
+      if (HR.test(line)) break
 
+      // Empty line: \n, add a break, but not in the end, because line feed
       if (line.trim() === '') {
-        // Only push break if not at end, line feed should not create <br />
-        const next = ctx.lines[i + 1]
-        if (next && next.trim() !== '') {
-          lines.push(BREAK)
-        }
+        const next = ctx.lines[i + 1] ?? ''
+        if (next.trim() !== '') lines.push(BREAK)
         i++
         continue
       }
@@ -353,6 +374,7 @@ const paragraphRule: BlockRule<any> = {
 const BLOCK_RULES: BlockRule<any>[] = [
   codeBlockRule, // must be first
   atxHeadingRule,
+  hrRule,
   setexHeadingRule,
   blockquoteRule, // must be here
   listRule,
@@ -753,6 +775,8 @@ function renderToken(token: Token): string {
       return `<h${token.depth}>${render(token.children)}</h${token.depth}>`
     case 'paragraph':
       return `<p>${render(token.children)}</p>`
+    case 'hr':
+      return '<hr />'
     case 'break':
       return '<br />'
     case 'inline_root':

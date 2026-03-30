@@ -292,15 +292,14 @@ hello
     )
   })
 
-  // horizontal rules (thematic break)
-  it('should parse ---', () => {
+  it('should parse thematic breaks: ---', () => {
     expect(barkdown('foo\n\n---\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n\n----\nbar', opts)).toEqual('foo<hr />bar')
   })
 
-  it('should parse * * *', () => {
-    expect(barkdown('foo\n* * *\nbar')).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n* * * *\nbar')).toEqual('foo<hr />bar')
+  it('thematic breaks: * * *', () => {
+    expect(barkdown('foo\n* * *\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n* * * *\nbar', opts)).toEqual('foo<hr />bar')
   })
 
   it('requires matching closers for formatting markers', () => {
