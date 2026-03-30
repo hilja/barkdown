@@ -1,5 +1,5 @@
 {
-  "include": ["index.ts"],
+  "include": ["index.ts", "index.test.ts"],
   "exclude": ["**/node_modules", "dist/**"],
   // Ref: https://www.totaltypescript.com/tsconfig-cheat-sheet
   "compilerOptions": {
