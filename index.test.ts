@@ -262,12 +262,6 @@ describe('barkdown', () => {
     )
   })
 
-  it.todo('parses nested block quotes', () => {
-    expect(barkdown('> Foo > Bar')).toEqual(
-      '<blockquote>Foo<blockquote<Bar></blockquote>'
-    )
-  })
-
   it('parses lists within block quotes', () => {
     const md = `
 > - one
@@ -292,14 +286,20 @@ hello
     )
   })
 
-  it('should parse thematic breaks: ---', () => {
+  it('thematic breaks: ---', () => {
     expect(barkdown('foo\n\n---\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n\n----\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('> foo\n\n---\nbar', opts)).toEqual(
+      '<blockquote>foo</blockquote><hr />bar'
+    )
   })
 
   it('thematic breaks: * * *', () => {
     expect(barkdown('foo\n* * *\nbar', opts)).toEqual('foo<hr />bar')
     expect(barkdown('foo\n* * * *\nbar', opts)).toEqual('foo<hr />bar')
+    expect(barkdown('> foo\n\n* * *\nbar', opts)).toEqual(
+      '<blockquote>foo</blockquote><hr />bar'
+    )
   })
 
   it('requires matching closers for formatting markers', () => {

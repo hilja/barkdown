@@ -15,133 +15,61 @@ type Token =
   | StrongToken
   | TextToken
 
-interface BaseToken {
-  type: string
-}
-
-interface HeadingToken extends BaseToken {
-  type: 'heading'
-  depth: number
-  children: Token[]
-}
-
-interface CodeBlockToken extends BaseToken {
-  type: 'code_block'
-  lang?: string
-  value: string
-}
-
-interface BlockquoteToken extends BaseToken {
-  type: 'blockquote'
-  children: Token[]
-}
-
-interface ParagraphToken extends BaseToken {
-  type: 'paragraph'
-  children: Token[]
-}
-
-interface ListToken extends BaseToken {
-  type: 'list'
-  ordered: boolean
-  items: ListItemToken[]
-}
-
-interface ListItemToken extends BaseToken {
-  type: 'list_item'
-  children: Token[]
-}
-
-interface TextToken extends BaseToken {
-  type: 'text'
-  value: string
-}
-
-interface EmToken extends BaseToken {
-  type: 'em'
-  children: Token[]
-}
-
-interface StrongToken extends BaseToken {
-  type: 'strong'
-  children: Token[]
-}
-
-interface LinkToken extends BaseToken {
-  type: 'link'
-  href: string
-  children: Token[]
-}
-
-interface InlineRootToken extends BaseToken {
-  type: 'inline_root'
-  children: Token[]
-}
-
-interface ImgToken extends BaseToken {
-  type: 'img'
-  alt: string
-  src: string
-}
-
-interface CodeToken extends BaseToken {
-  type: 'code'
-  code: string
-}
-
-type HrToken = {
-  type: 'hr'
-}
-
-type BreakToken = {
-  type: 'break'
-}
+type HeadingToken = { type: 'heading'; depth: number; children: Token[] }
+type CodeBlockToken = { type: 'code_block'; lang?: string; value: string }
+type BlockquoteToken = { type: 'blockquote'; children: Token[] }
+type ParagraphToken = { type: 'paragraph'; children: Token[] }
+type ListToken = { type: 'list'; ordered: boolean; items: ListItemToken[] }
+type ListItemToken = { type: 'list_item'; children: Token[] }
+type TextToken = { type: 'text'; value: string }
+type EmToken = { type: 'em'; children: Token[] }
+type StrongToken = { type: 'strong'; children: Token[] }
+type LinkToken = { type: 'link'; href: string; children: Token[] }
+type InlineRootToken = { type: 'inline_root'; children: Token[] }
+type ImgToken = { type: 'img'; alt: string; src: string }
+type CodeToken = { type: 'code'; code: string }
+type HrToken = { type: 'hr' }
+type BreakToken = { type: 'break' }
 
 type BlockRule<K extends keyof GroupMap> = {
   name: string
   regex: RegExp
-  match: (ctx: BlockContext) => RegExpExecArray | null
+  match: (ctx: BlockCtx) => RegExpExecArray | null
   handler: (
     match: RegExpExecArray,
-    ctx: BlockContext,
+    ctx: BlockCtx,
     groups: GroupMap[K]
   ) => {
     token: Token
     linesConsumed: number
   }
 }
-
 type InlineRule<K extends keyof GroupMap> = {
   name: string
   regex: RegExp
   handler: (
     match: RegExpExecArray,
-    ctx: InlineContext,
+    ctx: InlineCtx,
     groups: GroupMap[K]
   ) => Token
 }
-
-interface BlockContext {
+type BlockCtx = {
   lines: string[]
   index: number
   refs: Record<string, string>
-  options: ParserOptions
+  options: Opts
 }
-
-interface InlineContext {
+type InlineCtx = {
   text: string
   refs: Record<string, string>
 }
-
-type ParserOptions = {
+type Opts = {
   inline?: boolean
 }
-
 type BalancedResult = {
   value: string
   end: number
 }
-
 type ParsedLinkMatch =
   | {
       type: 'inline'
@@ -181,6 +109,16 @@ const SETEX_HEADING = /^(?<text>.*)\n(?<underline>=+|-+)$/
 const LIST_ITEM = /^(?<indent>\s*)(?<marker>[-*+]|\d+\.)\s+(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
+const BLOCK_REGS = new RegExp(
+  [
+    ATX_HEADING.source,
+    HR.source,
+    SETEX_HEADING.source,
+    LIST_ITEM.source,
+    BLOCKQUOTE.source,
+    CODE_BLOCK.source,
+  ].join('|')
+)
 
 // Inline
 const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
@@ -218,8 +156,8 @@ const blockquoteRule: BlockRule<'blockquote'> = {
     return this.regex.exec(ctx.lines[ctx.index] ?? '')
   },
   handler(_match, ctx) {
-    const collected: string[] = []
-    const collectedLists: string[] = []
+    const collectedQuotes: string[] = []
+    const collectedBlocks: string[] = []
     let i = ctx.index
 
     while (i < ctx.lines.length) {
@@ -229,32 +167,28 @@ const blockquoteRule: BlockRule<'blockquote'> = {
 
       const group = match.groups as GroupMap['blockquote']
 
-      // Collect list items from `group.text`
-      if (LIST_ITEM.exec(group.text)) {
-        collectedLists.push(group.text)
+      // Collect all blocks rules from `group.text`
+      if (BLOCK_REGS.test(group.text)) {
+        collectedBlocks.push(group.text)
       } else {
-        collected.push(group.text)
+        collectedQuotes.push(group.text)
       }
 
       i++
     }
     const linesConsumed = i - ctx.index
-
-    // Safety guard
-    if (linesConsumed === 0) {
-      throw new Error('Blockquote rule consumed 0 lines')
-    }
+    if (linesConsumed === 0) throw new Error('Blockquote rule consumed 0 lines')
 
     return {
       token: {
         type: 'blockquote',
         children:
           // If we got lists render the blocks
-          collectedLists.length > 0
-            ? tokenizeBlocks(collectedLists, ctx.refs, { inline: true })
-            : tokenizeInline(collected.join('\n'), ctx.refs),
+          collectedBlocks.length > 0
+            ? tokenizeBlocks(collectedBlocks, ctx.refs, ctx.options)
+            : tokenizeInline(collectedQuotes.join('\n'), ctx.refs),
       },
-      linesConsumed: i - ctx.index,
+      linesConsumed,
     }
   },
 }
@@ -578,33 +512,27 @@ function tokenizeInlineWithBreaks(
 function tokenizeBlocks(
   lines: string[],
   refs: Record<string, string>,
-  options: ParserOptions
+  options: Opts
 ): Token[] {
   const tokens: Token[] = []
   let i = 0
 
   while (i < lines.length) {
+    const line = lines[i] || ''
     // Skip empty lines in the beginning and end so we don't get empty p tags
-    if ((lines[i] || '').trim() === '') {
-      i++
-      continue
-    }
-
     // Ref links are parsed with the scanner
-    if (getGroups<'refDef'>(REF_DEF.exec(lines[i] ?? ''))) {
+    if (line.trim() === '' || REF_DEF.test(line)) {
       i++
       continue
     }
 
-    const ctx: BlockContext = { lines, index: i, refs, options }
+    const ctx: BlockCtx = { lines, index: i, refs, options }
     let matched = false
 
-    // This is the meat
     for (const rule of BLOCK_RULES) {
       const match = rule.match(ctx)
       if (!match) continue
-      const groups = match.groups as any // Typed in rule definitions
-      const { token, linesConsumed } = rule.handler(match, ctx, groups)
+      const { token, linesConsumed } = rule.handler(match, ctx, match.groups)
 
       if (linesConsumed <= 0) {
         throw new Error(`Rule "${rule.name}" did not consume lines`)
@@ -616,7 +544,7 @@ function tokenizeBlocks(
       break
     }
 
-    // Safety fallback, move the tokenizer along even if nothing matched
+    // Fallback
     if (!matched) i++
   }
 
@@ -821,7 +749,7 @@ function esc(str: string): string {
     .replaceAll('"', '&quot;')
 }
 
-export function barkdown(input: string, options: ParserOptions = {}): string {
+export function barkdown(input: string, options: Opts = {}): string {
   const lines = input.split('\n')
 
   const references = extractReferences(lines)
