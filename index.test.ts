@@ -43,12 +43,18 @@ describe('barkdown', () => {
     )
   })
 
-  it.todo('do not parse escaped markdown', () => {
-    expect(barkdown('I \\_like_ tiny libraries')).toEqual(
-      'I \\_like_ tiny libraries'
+  it('do not parse escaped markdown', () => {
+    expect(barkdown('I \\_like_ tiny libraries', opts)).toEqual(
+      'I _like_ tiny libraries'
     )
-    expect(barkdown('I \\**like** tiny libraries')).toEqual(
-      'I \\**like** tiny libraries'
+  })
+
+  it('only first chacter in ** or __ should be escaped', () => {
+    expect(barkdown('I \\**like** tiny libraries', opts)).toEqual(
+      'I *<em>like</em>* tiny libraries'
+    )
+    expect(barkdown('I \\__like__ tiny libraries', opts)).toEqual(
+      'I _<em>like</em>_ tiny libraries'
     )
   })
 

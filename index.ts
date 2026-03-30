@@ -116,13 +116,17 @@ const BLOCK_REGS = new RegExp(
 )
 
 // Inline
-const STRONG = /(?<!\w)(\*\*|__)(?<text>.+?)\1(?!\w)/g
-const EM = /(?<!\w)(\*|_)(?<text>.+?)\1(?!\w)/g
+const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/g
+const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>.+?)\1(?![0-9A-Za-z])/g
 const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
 const CODE = /(?:`(?<code>[^`].*?)`)/g
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
 // NOTE: links and reference links are parsed with the scanners, not regex
+
+function isEscapable(char: string | undefined): char is string {
+  return char !== undefined && /[!-/:-@[-`{-~]/.test(char)
+}
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
@@ -560,6 +564,19 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
   while (cursor < text.length) {
     let matched = false
 
+    // Handle escapes
+    if (text[cursor] === '\\') {
+      const escaped = text[cursor + 1]
+      if (isEscapable(escaped)) {
+        tokens.push(createTextToken(escaped))
+        cursor += 2
+        continue
+      }
+      tokens.push(createTextToken(text[cursor]!))
+      cursor++
+      continue
+    }
+
     // Try the scanner first so nested labels like `[![](a.png)](url)` work.
     if (text[cursor] === '[') {
       const link = parseLinkAt(text, cursor)
@@ -597,8 +614,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 
     // Parse rest of the rules with regex
     for (const rule of INLINE_RULES) {
-      // Clone, because inline regs are global and we loose the lastIndex and it
-      // end up with an infinite loop
+      // Clone or it blows up
       const regex = new RegExp(rule.regex.source, rule.regex.flags)
       regex.lastIndex = cursor
       const match = regex.exec(text)
