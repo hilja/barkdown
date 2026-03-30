@@ -264,7 +264,7 @@ const paragraphRule: BlockRule<any> = {
         continue
       }
 
-      lines.push(line)
+      lines.push(ctx.opts.inline ? line : line.trimStart())
       i++
     }
 
@@ -543,9 +543,9 @@ function tokenizeInlineWithBreaks(
       result.push(createTextToken('\n'))
     }
 
-    // Handle double-space line breaks
+    // Handle double-space line breaks, trim them out from the line though
     const hasHardBreak = line.endsWith('  ')
-    const cleanLine = hasHardBreak ? line.slice(0, -2) : line
+    const cleanLine = hasHardBreak ? line.trim() : line
 
     result.push(...tokenizeInline(cleanLine, refs))
     seen = true
@@ -746,7 +746,7 @@ function renderToken(token: Token): string {
     case 'heading':
       return `<h${token.level}>${render(token.children)}</h${token.level}>`
     case 'paragraph':
-      return `<p>${render(token.children)}</p>`
+      return `<p>${render(token.children).trim()}</p>`
     case 'hr':
       return '<hr />'
     case 'break':

@@ -8,19 +8,37 @@ describe('barkdown', () => {
    */
   it('wraps single line to a paragraphs', () => {
     expect(barkdown('Foo bar baz')).toEqual('<p>Foo bar baz</p>')
+    expect(barkdown('\n\nFoo bar baz\n\n')).toEqual('<p>Foo bar baz</p>')
   })
   it('wraps each line line to a paragraph', () => {
     const md = `Foo\n\nBar\n\nBaz`
     expect(barkdown(md)).toEqual('<p>Foo</p><p>Bar</p><p>Baz</p>')
+    expect(barkdown(`Foo\n\n\n\nBar`)).toEqual('<p>Foo</p><p>Bar</p>')
+    expect(barkdown(`   Foo\n\nBar`)).toEqual('<p>Foo</p><p>Bar</p>')
   })
-  it('don’t wrap \n lines to paragraph', () => {
-    const md = `Foo\nBar\nBaz`
-    expect(barkdown(md)).toEqual('<p>Foo\nBar\nBaz</p>')
+  it('wrap two \\n separated lines each to paragraph', () => {
+    const md = `Foo\nBar\n\nBaz\nBat`
+    expect(barkdown(md)).toEqual('<p>Foo\nBar</p><p>Baz\nBat</p>')
+  })
+  it('don’t wrap \\n lines to paragraph', () => {
+    expect(barkdown(`Foo\nBar\nBaz`)).toEqual('<p>Foo\nBar\nBaz</p>')
+  })
+  it('skip leading whitespace in \\n lines', () => {
+    expect(barkdown(`  Foo\n  Bar\nBaz`)).toEqual('<p>Foo\nBar\nBaz</p>')
+  })
+  it('wrap two \\n separated lines each to paragraph', () => {
+    const md = `Foo\nBar\n\nBaz\nBat`
+    expect(barkdown(md)).toEqual('<p>Foo\nBar</p><p>Baz\nBat</p>')
   })
   it('does not wrap to a paragraph if inline option', () => {
     const md = `Foo\n\nbar\n\nbaz`
     expect(barkdown(md, o)).toEqual('Foo<br />bar<br />baz')
     expect(barkdown('Foo bar baz', o)).toEqual('Foo bar baz')
+  })
+  it('two spaces as a line break', () => {
+    expect(barkdown('Foo  \nbar')).toEqual('<p>Foo<br />bar</p>')
+    // Should trim excess
+    expect(barkdown('Foo                \nbar')).toEqual('<p>Foo<br />bar</p>')
   })
 
   /**
@@ -237,20 +255,6 @@ describe('barkdown', () => {
   it('ordered lists', () => {
     expect(barkdown('1. Ordered\n2. Lists\n4. Numbers are ignored')).toEqual(
       '<ol><li>Ordered</li><li>Lists</li><li>Numbers are ignored</li></ol>'
-    )
-  })
-
-  /**
-   * Line breaks
-   */
-  it('two new lines as line breaks', () => {
-    expect(barkdown('Something with\n\na line break', o)).toEqual(
-      'Something with<br />a line break'
-    )
-  })
-  it('two spaces as a line break', () => {
-    expect(barkdown('Something with  \na line break', o)).toEqual(
-      'Something with<br />a line break'
     )
   })
 
