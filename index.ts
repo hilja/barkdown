@@ -116,6 +116,7 @@ const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
 const CODE = /(?:`(?<code>[^`].*?)`)/g
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
+const BULLET = /\d+\./
 // NOTE: links and reference links are parsed with the scanners, not regex
 
 function isEscapable(char: string | undefined): char is string {
@@ -156,6 +157,7 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
     return {
       token: {
         type: 'code_block',
+        // Slice out the white space, but only the indent amount
         value: group.code
           .split('\n')
           .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
@@ -275,8 +277,8 @@ const paragraphRule: BlockRule<any> = {
     while (i < ctx.lines.length) {
       const line = ctx.lines[i] ?? ''
 
-      // Ref links are parsed with the scanner
-      // Stop before <hr> so it can be parsed as its own block
+      // - Ref links are parsed with the scanner
+      // - Stop before <hr> so it can be parsed as its own block
       if (REF_LINK.test(line) || HR.test(line)) break
 
       // In block mode, blank lines end the current paragraph so the next
@@ -492,7 +494,7 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   const label = readBalanced(text, start, '[', ']')
   if (!label) return
 
-  // Normal links
+  // Linked images
   if (text[label.end] === '(') {
     const href = readBalanced(text, label.end, '(', ')')
     if (!href) return
@@ -504,24 +506,20 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
     }
   }
 
-  // Ref links
-  if (text[label.end] === '[') {
-    const ref = readBalanced(text, label.end, '[', ']')
-    if (!ref) return
-    return {
-      type: 'reference',
-      label: label.value,
-      ref: ref.value || label.value,
-      end: ref.end,
-    }
-  }
-
-  return {
+  const out: ParsedLinkMatch = {
     type: 'reference',
     label: label.value,
     ref: label.value,
     end: label.end,
   }
+
+  // Ref links
+  if (text[label.end] === '[') {
+    const ref = readBalanced(text, label.end, '[', ']')
+    if (ref) Object.assign(out, { ref: ref.value, end: ref.end })
+  }
+
+  return out
 }
 
 function createLinkToken(label: string, href: string, refs: Refs): LinkToken {
@@ -571,9 +569,11 @@ function tokenizeInlineWithBreaks(
       result.push(createTextToken('\n'))
     }
 
-    // Handle double-space line breaks, trim them out from the line though
-    const hasHardBreak = line.endsWith('  ')
-    const cleanLine = hasHardBreak ? line.trim() : line
+    // Hard line breaks, a double-space or a backslash, trim them out
+    // from the line though
+    const hardBreak = /  |\\$/
+    const hasHardBreak = hardBreak.test(line)
+    const cleanLine = hasHardBreak ? line.replace(hardBreak, '').trim() : line
 
     result.push(...tokenizeInline(cleanLine, refs))
     seen = true
@@ -595,8 +595,8 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   while (i < lines.length) {
     const ctx = makeBlockCtx(lines, i, refs, opts)
 
-    // Skip empty lines in the beginning and end so we don't get empty p tags
-    // Ref links are parsed with the scanner
+    // - Skip empty lines in the beginning and end so we don't get empty p tags
+    // - Ref links are parsed with the scanner
     if (ctx.line.trim() === '' || REF_LINK.test(ctx.line)) {
       i++
       continue
@@ -711,7 +711,7 @@ function parseList(
 ): [ListToken, number] {
   const root: ListToken = {
     type: 'list',
-    ordered: /\d+\./.test(lines[start] ?? ''),
+    ordered: BULLET.test(lines[start] ?? ''),
     items: [],
   }
   const stack: Stack[] = [{ indent: 0, list: root }]
@@ -738,7 +738,7 @@ function parseList(
       // Create nested list
       const newList: ListToken = {
         type: 'list',
-        ordered: /\d+\./.test(group.marker),
+        ordered: BULLET.test(group.marker),
         items: [],
       }
 

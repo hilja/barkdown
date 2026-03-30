@@ -35,9 +35,9 @@ describe('barkdown', () => {
     expect(barkdown(md, o)).toEqual('Foo<br />bar<br />baz')
     expect(barkdown('Foo bar baz', o)).toEqual('Foo bar baz')
   })
-  it('two spaces as a line break', () => {
-    expect(barkdown('Foo  \nbar')).toEqual('<p>Foo<br />bar</p>')
-    // Should trim excess
+  it('hard line break: two spaces or a \\', () => {
+    expect(barkdown('Foo\\\nbar')).toEqual('<p>Foo<br />bar</p>')
+    // Should trim excess spaces
     expect(barkdown('Foo                \nbar')).toEqual('<p>Foo<br />bar</p>')
   })
 
@@ -273,7 +273,6 @@ describe('barkdown', () => {
     expect(barkdown('```\nfunction code() {\n\treturn "Foo";\n}\n```')).toEqual(
       '<pre class="code"><code>function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
     )
-
     expect(
       barkdown('```js\nfunction code() {\n\treturn "Foo";\n}\n```')
     ).toEqual(
