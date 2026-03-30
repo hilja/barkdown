@@ -79,9 +79,9 @@ type ParsedLinkMatch =
       ref: string
     }
 
-// Thse correlate to the group names in the above regexes
+// Thse correlate to the group names in the regexes
 type GroupMap = {
-  atxHeading: { marks: string; text: string }
+  atx: { marks: string; text: string }
   blockquote: { text: string }
   code: { code: string }
   codeBlock: { lang?: string; code: string }
@@ -89,8 +89,8 @@ type GroupMap = {
   hr: { marker: string }
   img: { alt: string; src: string }
   listItem: { indent: string; marker: string; text: string }
-  refDef: { id: string; href: string }
-  setexHeading: { text: string; underline: string }
+  ref: { id: string; href: string }
+  setex: { text: string; underline: string }
   strike: { text: string }
   strong: { text: string }
 }
@@ -98,19 +98,19 @@ type GroupMap = {
 // Line break placeholder
 const BREAK = '__BREAK__'
 
-// Block-level
-const ATX_HEADING = /^(?<marks>#{1,6})\s+(?<text>.*)$/
+// Blocks
+const ATX = /^(?<marks>#{1,6})\s+(?<text>.*)$/
+const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
-const SETEX_HEADING = /^(?<text>.*)\n(?<underline>=+|-+)$/
-const LIST_ITEM = /^(?<indent>\s*)(?<marker>[-*+]|\d+\.)\s+(?<text>.*)$/
+const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const CODE_BLOCK = /^```(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n```/
 const BLOCK_REGS = new RegExp(
   [
-    ATX_HEADING.source,
+    ATX.source,
     HR.source,
-    SETEX_HEADING.source,
-    LIST_ITEM.source,
+    SETEX.source,
+    LIST.source,
     BLOCKQUOTE.source,
     CODE_BLOCK.source,
   ].join('|')
@@ -194,9 +194,9 @@ const blockquoteRule: BlockRule<'blockquote'> = {
   },
 }
 
-const atxHeadingRule: BlockRule<'atxHeading'> = {
-  name: 'atx_heading',
-  regex: ATX_HEADING,
+const atxRule: BlockRule<'atx'> = {
+  name: 'atx',
+  regex: ATX,
   match(ctx) {
     return this.regex.exec(ctx.line)
   },
@@ -226,9 +226,9 @@ const hrRule: BlockRule<'hr'> = {
   },
 }
 
-const setexHeadingRule: BlockRule<'setexHeading'> = {
-  name: 'setex_heading',
-  regex: SETEX_HEADING,
+const setexRule: BlockRule<'setex'> = {
+  name: 'setex',
+  regex: SETEX,
   match(ctx) {
     return this.regex.exec(ctx.line + '\n' + ctx.next)
   },
@@ -247,7 +247,7 @@ const setexHeadingRule: BlockRule<'setexHeading'> = {
 
 const listRule: BlockRule<'listItem'> = {
   name: 'list',
-  regex: LIST_ITEM,
+  regex: LIST,
   match(ctx) {
     return this.regex.exec(ctx.line)
   },
@@ -301,13 +301,15 @@ const paragraphRule: BlockRule<any> = {
   },
 }
 
+// Order is critical here, most of the things have to come before setex,
+// otherwise an hr --- after a list turns the list into an h2
 const BLOCK_RULES: BlockRule<any>[] = [
   codeBlockRule, // must be first
-  atxHeadingRule,
+  atxRule,
   hrRule,
-  setexHeadingRule,
-  blockquoteRule, // must be here
-  listRule,
+  listRule, // before setex
+  blockquoteRule, // before setex
+  setexRule,
   paragraphRule, // fallback last
 ]
 
@@ -346,7 +348,7 @@ const emRule: InlineRule<'em'> = {
 }
 
 const codeRule: InlineRule<'code'> = {
-  name: 'em',
+  name: 'code',
   regex: CODE,
   handler(_match, _ctx, group) {
     return {
@@ -400,11 +402,6 @@ function readBalanced(
 
   for (let i = start; i < text.length; i++) {
     const char = text[i]
-    // Move along if escape char
-    if (char === '\\') {
-      i++
-      continue
-    }
 
     if (char === open) depth++
     else if (char === close) depth--
@@ -434,7 +431,6 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[label.end] === '(') {
     const href = readBalanced(text, label.end, '(', ')')
     if (!href) return
-
     return {
       type: 'inline',
       label: label.value,
@@ -447,7 +443,6 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[label.end] === '[') {
     const ref = readBalanced(text, label.end, '[', ']')
     if (!ref) return
-
     return {
       type: 'reference',
       label: label.value,
@@ -487,7 +482,7 @@ function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
   for (const line of lines) {
     if (line.trim() === '') continue
 
-    // Delay placeholder breaks until real content follows.
+    // Delay placeholder breaks until real content follows
     if (line === BREAK) {
       if (seen) pendingBreaks++
       continue
@@ -498,14 +493,14 @@ function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
       pendingBreaks--
     }
 
-    // Handle double space line breaks
+    // Handle double-space line breaks
     const hasHardBreak = line.endsWith('  ')
     const cleanLine = hasHardBreak ? line.slice(0, -2) : line
 
     result.push(...tokenizeInline(cleanLine, refs))
     seen = true
 
-    // Delay hard breaks too so trailing artifacts are dropped in one place.
+    // Delay hard breaks too so trailing artifacts are dropped in one place
     if (hasHardBreak) pendingBreaks++
   }
 
@@ -513,7 +508,7 @@ function tokenizeInlineWithBreaks(lines: string[], refs: Refs): Token[] {
 }
 
 /**
- * Tokenizes blocks of text, applying block rules from `BLOCK_RULES`.
+ * Tokenizes blocks of text, applying block rules from `BLOCK_RULES`
  */
 function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   const tokens: Token[] = []
@@ -589,25 +584,25 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         continue
       }
 
-      // Reference links look up their href from collected definitions.
+      // Reference links look up their href from collected definitions
       if (link.type === 'reference') {
         // Find href for the ref link.
         const href = refs[normalizeRefId(link.ref)]
 
-        // Unknown references are emitted as plain text.
+        // Unknown references are emitted as plain text
         if (!href) {
           tokens.push(createTextToken(text.slice(cursor, link.end)))
           cursor = link.end
           continue
         }
 
-        // Assemble the resolved reference link.
+        // Assemble the resolved reference link
         tokens.push(createLinkToken(link.label, href, refs))
         cursor = link.end
         continue
       }
 
-      // Inline links already contain their href directly.
+      // Inline links already contain their href directly
       tokens.push(createLinkToken(link.label, link.href, refs))
       cursor = link.end
       continue
@@ -659,7 +654,7 @@ function parseList(
 
   while (i < lines.length) {
     const line = lines[i] ?? ''
-    const group = getGroups<'listItem'>(LIST_ITEM.exec(line))
+    const group = getGroups<'listItem'>(LIST.exec(line))
     if (!group) break
     const indent = group.indent.length
 
@@ -667,14 +662,14 @@ function parseList(
       type: 'list_item',
       children: tokenizeInline(group.text, refs),
     }
-    const last = stack.at(-1)!
+    const lastStack = stack.at(-1)!
 
     // Find correct nesting level
-    while (stack.length > 1 && indent < last.indent) {
+    while (stack.length > 1 && indent < lastStack.indent) {
       stack.pop()
     }
 
-    if (indent > last.indent) {
+    if (indent > lastStack.indent) {
       // Create nested list
       const newList: ListToken = {
         type: 'list',
@@ -682,7 +677,7 @@ function parseList(
         items: [],
       }
 
-      const parentItem = last.list.items.at(-1)
+      const parentItem = lastStack.list.items.at(-1)
       if (parentItem) {
         parentItem.children.push(newList)
         stack.push({ indent, list: newList })
@@ -699,7 +694,7 @@ function parseList(
 function extractReferences(lines: string[]) {
   const refs: Refs = {}
   for (const line of lines) {
-    const group = getGroups<'refDef'>(REF_LINK.exec(line))
+    const group = getGroups<'ref'>(REF_LINK.exec(line))
     if (group) refs[normalizeRefId(group.id)] = group.href
   }
   return refs
