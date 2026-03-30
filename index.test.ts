@@ -4,12 +4,18 @@ const o = { inline: true }
 
 describe('barkdown', () => {
   /**
-   * Inline rendering mode
+   * Paragraph wraps and inline rendering mode
    */
-  it('wraps to a paragraph', () => {
+  it('wraps single line to a paragraphs', () => {
     expect(barkdown('Foo bar baz')).toEqual('<p>Foo bar baz</p>')
   })
+  it('wraps each line line to a paragraph', () => {
+    const md = `Foo\n\nBar\n\nBaz`
+    expect(barkdown(md)).toEqual('<p>Foo</p><p>Bar</p><p>Baz</p>')
+  })
   it('does not wrap to a paragraph if inline option', () => {
+    const md = `Foo\n\nbar\n\nbaz`
+    expect(barkdown(md, o)).toEqual('Foo<br />bar<br />baz')
     expect(barkdown('Foo bar baz', o)).toEqual('Foo bar baz')
   })
 

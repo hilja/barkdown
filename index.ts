@@ -252,8 +252,12 @@ const paragraphRule: BlockRule<any> = {
       // Stop before <hr> so it can be parsed as its own block
       if (REF_LINK.test(line) || HR.test(line)) break
 
-      // Empty line: \n, add a break, but not in the end, because line feed
+      // In block mode, blank lines end the current paragraph so the next
+      // paragraph can be wrapped separately. In inline mode, keep collecting
+      // and turn blank lines into <br /> markers instead
       if (line.trim() === '') {
+        if (!ctx.opts.inline) break
+
         const next = ctx.lines[i + 1] ?? ''
         if (next.trim() !== '') lines.push(BREAK)
         i++
