@@ -1,286 +1,313 @@
 import { barkdown } from './index.js'
 
+const o = { inline: true }
+
 describe('barkdown', () => {
-  const opts = { inline: true }
-  it('should wrap to a paragraph', () => {
-    expect(barkdown('I like tiny libraries')).toEqual(
-      '<p>I like tiny libraries</p>'
-    )
+  /**
+   * Inline rendering mode
+   */
+  it('wraps to a paragraph', () => {
+    expect(barkdown('Foo bar baz')).toEqual('<p>Foo bar baz</p>')
   })
-  it('should not wrap to a paragraph if inline option is true', () => {
-    expect(barkdown('I like tiny libraries', opts)).toEqual(
-      'I like tiny libraries'
-    )
+  it('does not wrap to a paragraph if inline option', () => {
+    expect(barkdown('Foo bar baz', o)).toEqual('Foo bar baz')
   })
 
-  it('parses bold with **', () => {
-    expect(barkdown('I **like** tiny libraries', opts)).toEqual(
-      'I <strong>like</strong> tiny libraries'
+  /**
+   * Inline tokens
+   */
+  it('bold with **', () => {
+    expect(barkdown('Foo **bar** baz', o)).toEqual(
+      'Foo <strong>bar</strong> baz'
     )
   })
-
-  it('parses bold with __', () => {
-    expect(barkdown('I __like__ tiny libraries', opts)).toEqual(
-      'I <strong>like</strong> tiny libraries'
+  it('bold with __', () => {
+    expect(barkdown('Foo __bar__ baz', o)).toEqual(
+      'Foo <strong>bar</strong> baz'
     )
   })
-
-  it('parses italics with *', () => {
-    expect(barkdown('I *like* tiny libraries', opts)).toEqual(
-      'I <em>like</em> tiny libraries'
-    )
+  it('italics with *', () => {
+    expect(barkdown('Foo *bar* baz', o)).toEqual('Foo <em>bar</em> baz')
   })
-
-  it('parses italics with _', () => {
-    expect(barkdown('I _like_ tiny libraries', opts)).toEqual(
-      'I <em>like</em> tiny libraries'
-    )
+  it('italics with _', () => {
+    expect(barkdown('Foo _bar_ baz', o)).toEqual('Foo <em>bar</em> baz')
   })
-
-  it('parses strinke through with ~~', () => {
-    expect(barkdown('I ~~hate~~ tiny libraries', opts)).toEqual(
-      'I <s>hate</s> tiny libraries'
-    )
+  it('strinke through with ~~', () => {
+    expect(barkdown('Foo ~~bar~~ baz', o)).toEqual('Foo <s>bar</s> baz')
   })
-
-  it('do not parse escaped markdown', () => {
-    expect(barkdown('I \\_like_ tiny libraries', opts)).toEqual(
-      'I _like_ tiny libraries'
-    )
-  })
-
-  it('only first chacter in ** or __ should be escaped', () => {
-    expect(barkdown('I \\**like** tiny libraries', opts)).toEqual(
-      'I *<em>like</em>* tiny libraries'
-    )
-    expect(barkdown('I \\__like__ tiny libraries', opts)).toEqual(
-      'I _<em>like</em>_ tiny libraries'
-    )
-  })
-
   it('ignores words with special formatting', () => {
-    expect(barkdown('I like tiny*libraries', opts)).toEqual(
-      'I like tiny*libraries'
+    expect(barkdown('Foo bar*baz', o)).toEqual('Foo bar*baz')
+    expect(barkdown('Foo bar_baz', o)).toEqual('Foo bar_baz')
+    expect(barkdown('Foo bar**baz', o)).toEqual('Foo bar**baz')
+    expect(barkdown('Foo bar__baz', o)).toEqual('Foo bar__baz')
+  })
+  it('matching closers for formatting markers', () => {
+    expect(barkdown('*foo', o)).toEqual('*foo')
+    expect(barkdown('_foo', o)).toEqual('_foo')
+    expect(barkdown('**foo', o)).toEqual('**foo')
+    expect(barkdown('__foo', o)).toEqual('__foo')
+    expect(barkdown('foo*', o)).toEqual('foo*')
+    expect(barkdown('foo_', o)).toEqual('foo_')
+    expect(barkdown('foo**', o)).toEqual('foo**')
+    expect(barkdown('foo__', o)).toEqual('foo__')
+    expect(barkdown('[some **bold text](#winning)', o)).toEqual(
+      '<a href="#winning">some **bold text</a>'
     )
-    expect(barkdown('I like tiny_libraries', opts)).toEqual(
-      'I like tiny_libraries'
-    )
-    expect(barkdown('I like tiny**libraries', opts)).toEqual(
-      'I like tiny**libraries'
-    )
-    expect(barkdown('I like tiny__libraries', opts)).toEqual(
-      'I like tiny__libraries'
+    expect(barkdown('`foo', o)).toEqual('`foo')
+  })
+  it('treats standalone formatting markers as literal text', () => {
+    expect(barkdown('*', o)).toEqual('*')
+    expect(barkdown('_', o)).toEqual('_')
+    expect(barkdown('**', o)).toEqual('**')
+    expect(barkdown('__', o)).toEqual('__')
+    expect(barkdown('>', o)).toEqual('>')
+    expect(barkdown('`', o)).toEqual('`')
+  })
+
+  /**
+   * Escapes
+   */
+  it('do not parse escaped markdown', () => {
+    expect(barkdown('Foo \\_bar_ baz', o)).toEqual('Foo _bar_ baz')
+  })
+  it('only first chacter in ** or __ should be escaped', () => {
+    expect(barkdown('Fo \\**bar** baz', o)).toEqual('Fo *<em>bar</em>* baz')
+    expect(barkdown('Fo \\__bar__ baz', o)).toEqual('Fo _<em>bar</em>_ baz')
+  })
+
+  /**
+   * Headings
+   */
+  it('setex h1 headings', () => {
+    expect(barkdown('Foo\n===', o)).toEqual('<h1>Foo</h1>')
+    expect(barkdown('Foo\n= =', o)).toEqual('Foo= =')
+    expect(barkdown('Foo\n=', o)).toEqual('<h1>Foo</h1>')
+    expect(barkdown('   Foo\n=', o)).toEqual('<h1>Foo</h1>')
+    expect(barkdown('Foo\n   =', o)).toEqual('<h1>Foo</h1>')
+    expect(barkdown('Foo\n=     ', o)).toEqual('<h1>Foo</h1>')
+    expect(barkdown('Foo\n=x', o)).toEqual('Foo=x')
+  })
+
+  it('setex h2 headings', () => {
+    expect(barkdown('Foo\n---')).toEqual('<h2>Foo</h2>')
+    expect(barkdown('Foo\n- -', o)).toEqual('Foo- -')
+    expect(barkdown('Foo\n-', o)).toEqual('<h2>Foo</h2>')
+    expect(barkdown('   Foo\n-', o)).toEqual('<h2>Foo</h2>')
+    expect(barkdown('Foo\n   -', o)).toEqual('<h2>Foo</h2>')
+    expect(barkdown('Foo\n-     ', o)).toEqual('<h2>Foo</h2>')
+    expect(barkdown('Foo\n-x', o)).toEqual('Foo-x')
+  })
+
+  it('setex h2 should render an hr if after a list', () => {
+    const list = `
+- One
+---
+- Two`
+    expect(barkdown(list)).toEqual(
+      '<ul><li>One</li></ul><hr /><ul><li>Two</li></ul>'
     )
   })
 
-  it('parses H1 titles', () => {
-    expect(barkdown('# I like tiny libraries')).toEqual(
-      '<h1>I like tiny libraries</h1>'
-    )
+  it('setex h2 should render an hr if after an atx heading', () => {
+    const list = `
+# Head
+---
+# Head`
+    expect(barkdown(list)).toEqual('<h1>Head</h1><hr /><h1>Head</h1>')
   })
 
-  it('parses underlined (setex) H1 titles', () => {
-    expect(barkdown('I like tiny libraries\n===')).toEqual(
-      '<h1>I like tiny libraries</h1>'
-    )
+  it('setex h2 as hr if after blockquote heading', () => {
+    const list = `
+> Block
+---`
+    expect(barkdown(list)).toEqual('<blockquote>Block</blockquote><hr />')
   })
 
-  it('parses underlined (setex) H2 titles', () => {
-    expect(barkdown('I like tiny libraries\n---')).toEqual(
-      '<h2>I like tiny libraries</h2>'
-    )
+  it('atx h1 headings', () => {
+    expect(barkdown('# Foo bar baz')).toEqual('<h1>Foo bar baz</h1>')
+  })
+  it('atx h2 headings', () => {
+    expect(barkdown('## Foo bar baz')).toEqual('<h2>Foo bar baz</h2>')
   })
 
-  it('parses H2 titles', () => {
-    expect(barkdown('## I like tiny libraries')).toEqual(
-      '<h2>I like tiny libraries</h2>'
-    )
+  it('atx h2 headings', () => {
+    expect(barkdown('### Foo bar baz')).toEqual('<h3>Foo bar baz</h3>')
   })
 
-  it('parses H3 titles', () => {
-    expect(barkdown('### I like tiny libraries')).toEqual(
-      '<h3>I like tiny libraries</h3>'
-    )
+  it('parses atx and keeps h tags if inline option is true', () => {
+    expect(barkdown('## Foo bar baz', o)).toEqual('<h2>Foo bar baz</h2>')
   })
 
-  it('parses titles and keeps h tags if inline option is true', () => {
-    expect(barkdown('## I like tiny libraries', opts)).toEqual(
-      '<h2>I like tiny libraries</h2>'
-    )
-  })
-
-  it('parses numbered heading text', () => {
+  it('numbered heading text as headings (not as ordered lists)', () => {
     expect(barkdown('# 1. I')).toEqual('<h1>1. I</h1>')
     expect(barkdown('## 2. Like')).toEqual('<h2>2. Like</h2>')
     expect(barkdown('### 2.1 Tiny')).toEqual('<h3>2.1 Tiny</h3>')
-    expect(barkdown('#### 2.2 Libraries')).toEqual('<h4>2.2 Libraries</h4>')
+    expect(barkdown('#### 2.2 baz')).toEqual('<h4>2.2 baz</h4>')
   })
 
-  it('parses links', () => {
+  /**
+   * Links
+   */
+  it('links', () => {
     expect(
-      barkdown('[Snarkdown](https://github.com/developit/snarkdown)', opts)
+      barkdown('[Snarkdown](https://github.com/developit/snarkdown)', o)
     ).toEqual('<a href="https://github.com/developit/snarkdown">Snarkdown</a>')
   })
 
-  it('parses anchor links', () => {
-    expect(barkdown('[Example](#example)', opts)).toEqual(
+  it('anchor links', () => {
+    expect(barkdown('[Example](#example)', o)).toEqual(
       '<a href="#example">Example</a>'
     )
   })
-
-  it('parses images', () => {
-    expect(barkdown('![foo](foo.png)', opts)).toEqual(
-      '<img src="foo.png" alt="foo" />'
-    )
-    expect(barkdown('![](foo.png)', opts)).toEqual(
-      '<img src="foo.png" alt="" />'
-    )
-  })
-
-  it('parses images within links', () => {
-    expect(barkdown('[![](toc.png)](#toc)', opts)).toEqual(
-      '<a href="#toc"><img src="toc.png" alt="" /></a>'
-    )
-    expect(barkdown('[![a](a.png)](#a) [![b](b.png)](#b)', opts)).toEqual(
-      '<a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a>'
-    )
-  })
-
-  it('parses reference links', () => {
+  it('reference links', () => {
     expect(
-      barkdown('\nhello [World]!\n[world]: https://example.com', opts)
+      barkdown('\nhello [World]!\n[world]: https://example.com', o)
     ).toEqual('hello <a href="https://example.com">World</a>!')
   })
-
-  it('parses reference links in non inline mode', () => {
+  it('orphaned reference links as text', () => {
+    expect(
+      barkdown('\nhello [World]!\n[worldx]: https://example.com', o)
+    ).toEqual('hello [World]!')
+  })
+  it('reference links in non inline mode', () => {
     expect(barkdown('\nhello [World]!\n[world]: https://example.com')).toEqual(
       '<p>hello <a href="https://example.com">World</a>!</p>'
     )
   })
-
-  it('parses reference links without creating excessive linebreaks', () => {
+  it('reference links without excessive lineb reaks', () => {
     expect(
-      barkdown('\nhello [World]!\n\n[world]: https://example.com', opts)
+      barkdown('\nhello [World]!\n\n[world]: https://example.com', o)
     ).toEqual('hello <a href="https://example.com">World</a>!')
   })
 
-  it('parses an unordered list with *', () => {
+  /**
+   * Images
+   */
+  it('images', () => {
+    expect(barkdown('![foo](foo.png)', o)).toEqual(
+      '<img src="foo.png" alt="foo" />'
+    )
+    expect(barkdown('![](foo.png)', o)).toEqual('<img src="foo.png" alt="" />')
+  })
+  it('images within links', () => {
+    expect(barkdown('[![](toc.png)](#toc)', o)).toEqual(
+      '<a href="#toc"><img src="toc.png" alt="" /></a>'
+    )
+    expect(barkdown('[![a](a.png)](#a) [![b](b.png)](#b)', o)).toEqual(
+      '<a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a>'
+    )
+  })
+
+  /**
+   * Lists
+   */
+  it('unordered lists *', () => {
     expect(barkdown('* One\n* Two')).toEqual(
       '<ul><li>One</li><li>Two</li></ul>'
     )
   })
-
-  it('parses an unordered list with -', () => {
+  it('unordered lists -', () => {
     expect(barkdown('- One\n- Two')).toEqual(
       '<ul><li>One</li><li>Two</li></ul>'
     )
   })
-
-  it('parses an unordered list with +', () => {
+  it('unordered list +', () => {
     expect(barkdown('+ One\n+ Two')).toEqual(
       '<ul><li>One</li><li>Two</li></ul>'
     )
   })
-
-  it('parses an unordered list with mixed bullet point styles', () => {
+  it('unordered lists with mixed bullet', () => {
     expect(barkdown('+ One\n* Two\n- Three')).toEqual(
       '<ul><li>One</li><li>Two</li><li>Three</li></ul>'
     )
   })
-
-  it('parses nested unordered lists with', () => {
+  it('nested unordered lists', () => {
     const list = `
 - One
   - Two
 `
     expect(barkdown(list)).toEqual('<ul><li>One<ul><li>Two</li></ul></li></ul>')
   })
-
-  it('parses an ordered list', () => {
+  it('ordered lists', () => {
     expect(barkdown('1. Ordered\n2. Lists\n4. Numbers are ignored')).toEqual(
       '<ol><li>Ordered</li><li>Lists</li><li>Numbers are ignored</li></ol>'
     )
   })
 
-  it('parses two new lines as line breaks', () => {
-    expect(barkdown('Something with\n\na line break', opts)).toEqual(
+  /**
+   * Line breaks
+   */
+  it('two new lines as line breaks', () => {
+    expect(barkdown('Something with\n\na line break', o)).toEqual(
+      'Something with<br />a line break'
+    )
+  })
+  it('two spaces as a line break', () => {
+    expect(barkdown('Something with  \na line break', o)).toEqual(
       'Something with<br />a line break'
     )
   })
 
-  it('parses two spaces as a line break', () => {
-    expect(barkdown('Something with  \na line break', opts)).toEqual(
-      'Something with<br />a line break'
+  /**
+   * Code
+   */
+  it('inline code', () => {
+    expect(barkdown('Code `var a = 1`', o)).toEqual(
+      'Code <code>var a = 1</code>'
     )
   })
-
-  it('parses inline code', () => {
-    expect(barkdown('Here is some code `var a = 1`.', opts)).toEqual(
-      'Here is some code <code>var a = 1</code>.'
-    )
-  })
-
   it('escapes inline code', () => {
-    expect(barkdown('a `<">` b', opts)).toEqual(
-      'a <code>&lt;&quot;&gt;</code> b'
-    )
+    expect(barkdown('a `<">` b', o)).toEqual('a <code>&lt;&quot;&gt;</code> b')
   })
-
-  it('parses three backtricks (```) as a code block', () => {
+  it('code block with backticks', () => {
     expect(
-      barkdown(
-        '```\nfunction codeBlocks() {\n\treturn "Can be inserted";\n}\n```'
-      )
+      barkdown('```\nfunction codeBlocks() {\n\treturn "Foo";\n}\n```')
     ).toEqual(
-      '<pre class="code"><code>function codeBlocks() {\n\treturn &quot;Can be inserted&quot;;\n}</code></pre>'
+      '<pre class="code"><code>function codeBlocks() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
     )
 
     expect(
-      barkdown(
-        '```js\nfunction codeBlocks() {\n\treturn "Can be inserted";\n}\n```'
-      )
+      barkdown('```js\nfunction codeBlocks() {\n\treturn "Foo";\n}\n```')
     ).toEqual(
-      '<pre class="code js"><code class="language-js">function codeBlocks() {\n\treturn &quot;Can be inserted&quot;;\n}</code></pre>'
+      '<pre class="code js"><code class="language-js">function codeBlocks() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
     )
   })
-
-  it.todo('parses tabs as a code poetry block', () => {
+  it.todo('code blocks with tabs', () => {
     expect(barkdown('\tvar a = 1')).toEqual(
       '<pre class="code poetry"><code>var a = 1</code></pre>'
     )
   })
-
   it('escapes code blocks', () => {
     expect(barkdown('```\n<foo>\n```')).toEqual(
       '<pre class="code"><code>&lt;foo&gt;</code></pre>'
     )
   })
 
-  it('parses a blockquote', () => {
+  /**
+   * Blockquotes
+   */
+  it('blockquotes', () => {
     expect(barkdown('> To be or not to be')).toEqual(
       '<blockquote>To be or not to be</blockquote>'
     )
   })
-
-  it('inline formathing works in blockquotes', () => {
+  it('inline formatting in blockquotes', () => {
     expect(barkdown('> To be or __not__ to be')).toEqual(
       '<blockquote>To be or <strong>not</strong> to be</blockquote>'
     )
   })
-
-  it('parses lists within block quotes', () => {
+  it('lists within blockquotes', () => {
     const md = `
 > - one
 > - two
 > - **three**
 hello
 `
-    expect(barkdown(md, opts)).toEqual(
+    expect(barkdown(md, o)).toEqual(
       '<blockquote><ul><li>one</li><li>two</li><li><strong>three</strong></li></ul></blockquote>hello'
     )
   })
-
-  it('parses lists within block quotes in non-inline mode', () => {
+  it('lists within blockquotes in non-inline mode', () => {
     const md = `
 > - one
 > - two
@@ -292,70 +319,48 @@ hello
     )
   })
 
+  /**
+   * Thematic breaks
+   */
   it('thematic breaks: ---', () => {
-    expect(barkdown('foo\n\n---\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n\n---  \nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n\n   ---\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n\n- - -\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n\n   - - -\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n\n----\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('> foo\n\n---\nbar', opts)).toEqual(
+    expect(barkdown('foo\n\n---\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n---  \nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n   ---\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n- - -\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n   - - -\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n\n----\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('> foo\n\n---\nbar', o)).toEqual(
       '<blockquote>foo</blockquote><hr />bar'
     )
   })
-
   it('thematic breaks: * * *', () => {
-    expect(barkdown('foo\n***\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n* * *\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n  * * *\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n   * * *   \nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('foo\n* * * *\nbar', opts)).toEqual('foo<hr />bar')
-    expect(barkdown('> foo\n\n* * *\nbar', opts)).toEqual(
+    expect(barkdown('foo\n***\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n* * *\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n  * * *\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n   * * *   \nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('foo\n* * * *\nbar', o)).toEqual('foo<hr />bar')
+    expect(barkdown('> foo\n\n* * *\nbar', o)).toEqual(
       '<blockquote>foo</blockquote><hr />bar'
     )
   })
 
-  it('requires matching closers for formatting markers', () => {
-    expect(barkdown('*foo', opts)).toEqual('*foo')
-    expect(barkdown('_foo', opts)).toEqual('_foo')
-    expect(barkdown('**foo', opts)).toEqual('**foo')
-    expect(barkdown('__foo', opts)).toEqual('__foo')
-    expect(barkdown('foo*', opts)).toEqual('foo*')
-    expect(barkdown('foo_', opts)).toEqual('foo_')
-    expect(barkdown('foo**', opts)).toEqual('foo**')
-    expect(barkdown('foo__', opts)).toEqual('foo__')
-    expect(barkdown('[some **bold text](#winning)', opts)).toEqual(
-      '<a href="#winning">some **bold text</a>'
-    )
-    expect(barkdown('`foo', opts)).toEqual('`foo')
-  })
-
-  it('treats standalone formatting markers as literal text', () => {
-    expect(barkdown('*', opts)).toEqual('*')
-    expect(barkdown('_', opts)).toEqual('_')
-    expect(barkdown('**', opts)).toEqual('**')
-    expect(barkdown('__', opts)).toEqual('__')
-    expect(barkdown('>', opts)).toEqual('>')
-    expect(barkdown('`', opts)).toEqual('`')
-  })
-
-  it('can parse the same markdown repeatedly without leaking regex state', () => {
-    const input = '> - one\n> - **two**\n\nI like tiny libraries\n---'
+  /**
+   * Repeated structures
+   */
+  it('parses the same markdown repeatedly without leaking regex state', () => {
+    const input = '> - one\n> - **two**\n\nFoo bar baz\n---'
     const expected =
-      '<blockquote><ul><li>one</li><li><strong>two</strong></li></ul></blockquote><h2>I like tiny libraries</h2>'
-
+      '<blockquote><ul><li>one</li><li><strong>two</strong></li></ul></blockquote><h2>Foo bar baz</h2>'
     expect(barkdown(input)).toEqual(expected)
     expect(barkdown(input)).toEqual(expected)
     expect(barkdown(input)).toEqual(expected)
   })
-
-  it('can parse nested markdown structures repeatedly', () => {
+  it('parses nested markdown structures repeatedly', () => {
     const input =
-      '# I like [tiny libraries]\n\n[tiny libraries]: https://github.com/developit/snarkdown'
+      '# Foo [bar baz]\n\n[bar baz]: https://github.com/developit/snarkdown'
     const expected =
-      '<h1>I like <a href="https://github.com/developit/snarkdown">tiny libraries</a></h1>'
-
-    expect(Array.from({ length: 5 }, () => barkdown(input, opts))).toEqual([
+      '<h1>Foo <a href="https://github.com/developit/snarkdown">bar baz</a></h1>'
+    expect(Array.from({ length: 5 }, () => barkdown(input, o))).toEqual([
       expected,
       expected,
       expected,
