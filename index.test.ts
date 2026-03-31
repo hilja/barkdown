@@ -216,6 +216,15 @@ describe('barkdown', () => {
     expect(b("[link](/foo 'foo')")).toBe(expected)
     expect(b('[link](/foo (foo))')).toBe(expected)
   })
+  it('links where label is img', () => {
+    expect(b('[![](foo.png)](#foo)')).toBe(
+      '<p><a href="#foo"><img src="foo.png" alt="" /></a></p>'
+    )
+    // With alt text
+    expect(b('[![a](a.png)](#a) [![b](b.png)](#b)')).toBe(
+      '<p><a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a></p>'
+    )
+  })
   it('links with empty url', () => {
     expect(b('[link]()')).toBe('<p><a href="">link</a></p>')
   })
@@ -258,23 +267,21 @@ describe('barkdown', () => {
    * Reference links
    */
   it('reference links', () => {
-    expect(b('\nhello [World]!\n[world]: https://example.com', o)).toBe(
-      'hello <a href="https://example.com/">World</a>!'
+    const expected = '<p>hello <a href="https://example.com/">World</a></p>'
+    expect(b('hello [World]\n[world]: https://example.com')).toBe(expected)
+    expect(b('\n\nhello [World]\n[world]: https://example.com')).toBe(expected)
+    expect(b('\n\nhello [World][foo]\n[foo]: https://example.com')).toBe(
+      expected
     )
   })
   it('reference links with formatting should not work', () => {
-    expect(b('hello [**World**]!\n[world]: https://example.com', o)).toBe(
-      'hello [**World**]!'
+    expect(b('hello [**World**]!\n[world]: https://example.com')).toBe(
+      '<p>hello [**World**]!</p>'
     )
   })
   it('orphaned reference links as text', () => {
-    expect(b('\nhello [World]!\n[world_x]: https://example.com', o)).toBe(
-      'hello [World]!'
-    )
-  })
-  it('reference links in non inline mode', () => {
-    expect(b('\nhello [World]!\n[world]: https://example.com')).toBe(
-      '<p>hello <a href="https://example.com/">World</a>!</p>'
+    expect(b('\nhello [World]!\n[world_x]: https://example.com')).toBe(
+      '<p>hello [World]!</p>'
     )
   })
   it('reference links without excessive linebreaks', () => {
@@ -289,14 +296,6 @@ describe('barkdown', () => {
   it('images', () => {
     expect(b('![foo](foo.png)', o)).toBe('<img src="foo.png" alt="foo" />')
     expect(b('![](foo.png)', o)).toBe('<img src="foo.png" alt="" />')
-  })
-  it('images within links', () => {
-    expect(b('[![](toc.png)](#toc)', o)).toBe(
-      '<a href="#toc"><img src="toc.png" alt="" /></a>'
-    )
-    expect(b('[![a](a.png)](#a) [![b](b.png)](#b)', o)).toBe(
-      '<a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a>'
-    )
   })
 
   /**

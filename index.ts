@@ -530,7 +530,8 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   const label = readBalanced(text, start, '[', ']')
   if (!label) return
 
-  // Linked images
+  // Normal links: [link](#bar)
+  // Note that `label.value` can be an img: `[![](foo.png)](#foo)`
   if (text[label.end] === '(') {
     const href = readBalanced(text, label.end, '(', ')')
     if (!href) return
@@ -542,6 +543,7 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
     }
   }
 
+  // Ref links without reference: [foo]
   const out: ParsedLinkMatch = {
     type: 'reference',
     label: label.value,
@@ -549,9 +551,10 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
     end: label.end,
   }
 
-  // Ref links
+  // Ref links with a reference: [foo][bar]
   if (text[label.end] === '[') {
     const ref = readBalanced(text, label.end, '[', ']')
+    // Add ref if we have it
     if (ref) Object.assign(out, { ref: ref.value, end: ref.end })
   }
 
