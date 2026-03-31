@@ -537,19 +537,27 @@ function parseInlineLink(
   const link = readBalanced(text, start, '(', ')')
   if (!link) return
 
-  const value = link.value.trimEnd()
-  // Split the value on space(s) or tab(s), trim, and make sure we only get 2
-  const [href, title] = value
-    .split(/(?: |\\t)+/)
-    .map((x, i) =>
-      i === 0 ? x.trim() : x.replace(/^(?:"|'|\()|(?:"|'|\))$/g, '').trim()
-    )
+  // Examples strings: `</foo> "foo"` or `</foo> 'foo'` or `</foo> (foo)`
+  const values = link.value.trimEnd()
+  // Split the value on space or tab followed by " ' (
+  const [rawHref, title] = values
+    .split(/(?: |\\t)+["(']/)
+    .map((value, i) => {
+      // Remove the remaining wrappers
+      const unwrapped = i === 1 ? value.replace(/[")']$/, '') : value
+      // Only keep two
+      return i > 1 ? undefined : unwrapped.trim()
+    })
     .filter(Boolean)
-    .slice(0, 2)
+
+  // Ignore if it has spaces and no pointy brackets
+  if (rawHref?.includes(' ') && !/[<>]/.test(rawHref)) return
+  // Replace pointy brackets
+  const href = rawHref?.replace(/^<|>$/g, '')
 
   return {
     end: link.end,
-    href: unescapeMdEscapes(href ?? value),
+    href: unescapeMdEscapes(href ?? values),
     title: title ? unescapeMdEscapes(title) : undefined,
   }
 }

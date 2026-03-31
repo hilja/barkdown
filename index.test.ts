@@ -211,7 +211,10 @@ describe('barkdown', () => {
   })
   it('links with titles', () => {
     const expected = '<p><a href="/foo" title="foo">link</a></p>'
-    expect(b('[link](/foo "  foo   " "ignored")')).toBe(expected)
+    expect(b('[link](/foo "foo")')).toBe(expected)
+    expect(b('[link](/foo "foo" "ignored")')).toBe(expected)
+    expect(b('[link](</foo> "foo")')).toBe(expected)
+    expect(b('[link](/foo "  foo   ")')).toBe(expected)
     expect(b('[link](/foo  "foo")')).toBe(expected)
     expect(b('[link](/foo   "foo"  )')).toBe(expected)
     expect(b('[link](/foo\\t"foo")')).toBe(expected)
@@ -220,6 +223,17 @@ describe('barkdown', () => {
     expect(b("[link](/foo  'foo'  )")).toBe(expected)
     expect(b('[link](/foo (foo))')).toBe(expected)
     expect(b('[link](/foo  (foo)  )')).toBe(expected)
+  })
+  it('links with spaces should not render', () => {
+    expect(b('[link](/foo bar)')).toBe('<p>[link](/foo bar)</p>')
+    expect(b('[link](/foo bar "title")')).toBe(
+      '<p>[link](/foo bar "title")</p>'
+    )
+  })
+  it('links with spaces in pointy brackets should render', () => {
+    expect(b('[link](</foo bar> "foo")')).toBe(
+      '<p><a href="/foo%20bar" title="foo">link</a></p>'
+    )
   })
   it('links where label is img', () => {
     expect(b('[![](foo.png)](#foo)')).toBe(
@@ -230,20 +244,15 @@ describe('barkdown', () => {
       '<p><a href="#a"><img src="a.png" alt="a" /></a> <a href="#b"><img src="b.png" alt="b" /></a></p>'
     )
   })
-  it('links with empty url', () => {
+  it('links with empty url should render', () => {
     expect(b('[link]()')).toBe('<p><a href="">link</a></p>')
   })
-  it.todo('links with empty url using <>', () => {
+  it('links with empty url in pointy brackets should render', () => {
     expect(b('[link](<>)')).toBe('<p><a href="">link</a></p>')
+    expect(b('[link](<> "foo")')).toBe('<p><a href="" title="foo">link</a></p>')
   })
   it('links which are completely empty', () => {
     expect(b('[]()')).toBe('<p><a href=""></a></p>')
-  })
-  it.todo('links with spaces should not render', () => {
-    expect(b('[link](/foo bar)')).toBe('<p>[link](/foo bar)</p>')
-  })
-  it.todo('links with spaces in pointy brackets should work', () => {
-    expect(b('[link](</foo bar>)')).toBe('<p><a href="/foo%20bar">link</a></p>')
   })
   it('links can’t have line endings', () => {
     expect(b('[link](/foo\nbar)')).toBe('<p>[link](/foo\nbar)</p>')
