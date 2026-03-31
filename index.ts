@@ -123,8 +123,29 @@ const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const BULLET = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 
-function isEscapable(char: string | undefined): char is string {
-  return char !== undefined && ESCAPABLE.test(char)
+function readEscape(text: string, start: number): BalancedResult | undefined {
+  if (text[start] !== '\\') return
+  // This is the escaped char, i.e. in `//[` it would be `[`
+  const escaped = text[start + 1]
+  return escaped && ESCAPABLE.test(escaped)
+    ? { value: escaped, end: start + 2 }
+    : undefined
+}
+
+/**
+ * Unescapes markdown escapes in a string
+ */
+function unescapeMdEscapes(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      out += escaped.value
+      i = escaped.end - 1
+    } else out += text[i]!
+  }
+
+  return out
 }
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
@@ -476,8 +497,14 @@ function readBalanced(
   let depth = 0
 
   for (let i = start; i < text.length; i++) {
-    const char = text[i]
+    // Links can have escapes in them
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      i = escaped.end - 1
+      continue
+    }
 
+    const char = text[i]
     if (char === open) depth++
     else if (char === close) depth--
 
@@ -509,7 +536,7 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
     return {
       type: 'inline',
       label: label.value,
-      href: href.value,
+      href: unescapeMdEscapes(href.value),
       end: href.end,
     }
   }
@@ -634,23 +661,18 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
     let matched = false
 
     // Handle escapes
-    if (text[cursor] === '\\') {
-      const escaped = text[cursor + 1]
-      if (isEscapable(escaped)) {
-        tokens.push(createTextToken(escaped))
-        cursor += 2
-        continue
-      }
-      tokens.push(createTextToken(text[cursor]!))
-      cursor++
+    const escaped = readEscape(text, cursor)
+    if (escaped) {
+      tokens.push(createTextToken(escaped.value))
+      cursor = escaped.end
       continue
     }
 
-    // Try the scanner first so nested labels like `[![](a.png)](url)` work.
+    // Try the scanner first so nested labels like `[![](a.png)](url)` work
     if (text[cursor] === '[') {
       const link = parseLinkAt(text, cursor)
 
-      // A bare `[` is just text, not a link.
+      // A bare `[` is just text, not a link
       if (!link) {
         tokens.push(createTextToken(text[cursor]!))
         cursor++

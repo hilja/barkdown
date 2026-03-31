@@ -234,21 +234,24 @@ describe('barkdown', () => {
   it('links can’t have line endings', () => {
     expect(b('[link](/foo\nbar)')).toBe('<p>[link](/foo\nbar)</p>')
   })
-  it('hrefs are encoded', () => {
+  it('escapes in hrefs are encoded', () => {
     expect(b('[link](/foo\\bar)')).toBe('<p><a href="/foo%5Cbar">link</a></p>')
   })
-  it('urls with balanced brackets should work', () => {
+  it('links with balanced brackets should work', () => {
     expect(b('[link [foo [bar]]](/uri)')).toBe(
       '<p><a href="/uri">link [foo [bar]]</a></p>'
     )
   })
-  it('urls with unbalanced brackets should not work', () => {
+  it('links with unbalanced brackets should not work', () => {
     expect(b('[link [foo bar]]](/uri)')).toBe('<p>[link [foo bar]]](/uri)</p>')
     expect(b('[link] bar](/uri)')).toBe('<p>[link] bar](/uri)</p>')
     expect(b('[link [bar](/uri)')).toBe('<p>[link <a href="/uri">bar</a></p>')
   })
-  it.todo('urls with escaped unbalanced brackets should work', () => {
+  it('links with escaped unbalanced brackets should work', () => {
     expect(b('[link \\[bar](/uri)')).toBe('<p><a href="/uri">link [bar</a></p>')
+  })
+  it('hrefs with escaped brackets should work', () => {
+    expect(b('[link](/foo\\[bar)')).toBe('<p><a href="/foo%5Bbar">link</a></p>')
   })
 
   /**
