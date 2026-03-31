@@ -81,7 +81,7 @@ type ParsedLinkMatch =
 
 // These correlate to the group names in the regexes
 type GroupMap = {
-  atx: { marks: string; text: string }
+  atx: { level: string; text: string }
   blockquote: { text: string }
   code: { code: string }
   codeBlock: { lang?: string; code: string }
@@ -100,7 +100,7 @@ type GroupMap = {
 const BREAK = '__BREAK__'
 
 // Blocks
-const ATX = /^ {0,3}(?<marks>#{1,6})\s+(?<text>.*)$/
+const ATX = /^ {0,3}(?<level>#{1,6})\s+(?<text>.*)$/
 const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
@@ -216,7 +216,7 @@ const atxRule: BlockRule<'atx'> = {
     return {
       token: {
         type: 'heading',
-        level: group.marks.length,
+        level: group.level.length,
         children: tokenizeInline(text, ctx.refs),
       },
       linesConsumed: 1,
