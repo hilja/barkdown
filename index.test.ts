@@ -115,7 +115,6 @@ describe('barkdown', () => {
     expect(barkdown('Foo\n=     ', o)).toEqual('<h1>Foo</h1>')
     expect(barkdown('Foo\n=x', o)).toEqual('Foo=x')
   })
-
   it('setex h2 headings', () => {
     // Not a thematic break
     expect(barkdown('Foo\n---')).toEqual('<h2>Foo</h2>')
@@ -126,47 +125,65 @@ describe('barkdown', () => {
     expect(barkdown('Foo\n-     ', o)).toEqual('<h2>Foo</h2>')
     expect(barkdown('Foo\n-x', o)).toEqual('Foo-x')
   })
-
   it('setex h2 should render an hr if after a list', () => {
-    const list = `
-- One
----
-- Two`
+    const list = `- One\n---\n- Two`
     expect(barkdown(list)).toEqual(
       '<ul><li>One</li></ul><hr /><ul><li>Two</li></ul>'
     )
   })
-
   it('setex h2 should render an hr if after an atx heading', () => {
-    const list = `
-# Head
----
-# Head`
+    const list = `# Head\n---\n# Head`
     expect(barkdown(list)).toEqual('<h1>Head</h1><hr /><h1>Head</h1>')
   })
-
   it('setex h2 as hr if after blockquote heading', () => {
-    const list = `
-> Block
----`
+    const list = `> Block\n---`
     expect(barkdown(list)).toEqual('<blockquote>Block</blockquote><hr />')
   })
-
   it('atx h1 headings', () => {
     expect(barkdown('# Foo bar baz')).toEqual('<h1>Foo bar baz</h1>')
   })
   it('atx h2 headings', () => {
     expect(barkdown('## Foo bar baz')).toEqual('<h2>Foo bar baz</h2>')
   })
-
   it('atx h3 headings', () => {
     expect(barkdown('### Foo bar baz')).toEqual('<h3>Foo bar baz</h3>')
+  })
+  it('atx needs a space after #', () => {
+    expect(barkdown('#Foo bar baz')).toEqual('<p>#Foo bar baz</p>')
+  })
+  it('atx can be escaped', () => {
+    expect(barkdown('\\### Foo bar')).toEqual('<p>### Foo bar</p>')
+  })
+  it('atx ignores trailing and leading spaces', () => {
+    expect(barkdown('##    Foo bar      ')).toEqual('<h2>Foo bar</h2>')
+  })
+  it('atx can be indented 3 spaces', () => {
+    expect(barkdown(' ### Foo\n  ## Bar\n   # Baz')).toEqual(
+      '<h3>Foo</h3><h2>Bar</h2><h1>Baz</h1>'
+    )
+  })
+  it('atx closing sequence', () => {
+    expect(barkdown('## Foo ##')).toBe('<h2>Foo</h2>')
+    expect(barkdown('## Foo \\##')).toBe('<h2>Foo ##</h2>')
+    expect(barkdown('## Foo##')).toBe('<h2>Foo##</h2>')
+    expect(barkdown('## Foo    ##   ###  ###')).toBe('<h2>Foo</h2>')
+    expect(barkdown('## Foo ## a')).toBe('<h2>Foo ## a</h2>')
+  })
+  it('atx inline styles', () => {
+    expect(barkdown('## Foo _bar_ **baz**')).toEqual(
+      '<h2>Foo <em>bar</em> <strong>baz</strong></h2>'
+    )
+    expect(barkdown('## Foo `bar`')).toEqual('<h2>Foo <code>bar</code></h2>')
   })
   it('numbered heading text renders headings (not ordered lists)', () => {
     expect(barkdown('# 1. I')).toEqual('<h1>1. I</h1>')
     expect(barkdown('## 2. Like')).toEqual('<h2>2. Like</h2>')
     expect(barkdown('### 2.1 Tiny')).toEqual('<h3>2.1 Tiny</h3>')
     expect(barkdown('#### 2.2 baz')).toEqual('<h4>2.2 baz</h4>')
+  })
+  it.todo('atx headings can be empty', () => {
+    expect(barkdown('##')).toBe('<h2></h2>')
+    expect(barkdown('## ##')).toBe('<h2></h2>')
   })
 
   /**

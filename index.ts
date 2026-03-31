@@ -100,7 +100,7 @@ type GroupMap = {
 const BREAK = '__BREAK__'
 
 // Blocks
-const ATX = /^(?<marks>#{1,6})\s+(?<text>.*)$/
+const ATX = /^ {0,3}(?<marks>#{1,6})\s+(?<text>.*)$/
 const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
@@ -116,11 +116,15 @@ const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
 const CODE = /(?:`(?<code>[^`].*?)`)/g
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
-const BULLET = /\d+\./
 // NOTE: links and reference links are parsed with the scanners, not regex
 
+// Utils
+const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
+const BULLET = /\d+\./
+const ESCAPABLE = /[!-/:-@[-`{-~]/
+
 function isEscapable(char: string | undefined): char is string {
-  return char !== undefined && /[!-/:-@[-`{-~]/.test(char)
+  return char !== undefined && ESCAPABLE.test(char)
 }
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
@@ -205,26 +209,16 @@ const atxRule: BlockRule<'atx'> = {
     return this.regex.exec(ctx.line)
   },
   handler(_match, ctx, group) {
+    let text = group.text
+    // Trim the optional closing sequences and stray whitespace
+    while (ATX_CLOSING.test(text)) text = text.replace(ATX_CLOSING, '')
+
     return {
       token: {
         type: 'heading',
         level: group.marks.length,
-        children: tokenizeInline(group.text, ctx.refs),
+        children: tokenizeInline(text, ctx.refs),
       },
-      linesConsumed: 1,
-    }
-  },
-}
-
-const hrRule: BlockRule<'hr'> = {
-  name: 'hr',
-  regex: HR,
-  match(ctx) {
-    return this.regex.exec(ctx.line)
-  },
-  handler() {
-    return {
-      token: { type: 'hr' },
       linesConsumed: 1,
     }
   },
@@ -245,6 +239,20 @@ const setexRule: BlockRule<'setex'> = {
         children: tokenizeInline(group.text, ctx.refs),
       },
       linesConsumed: 2,
+    }
+  },
+}
+
+const hrRule: BlockRule<'hr'> = {
+  name: 'hr',
+  regex: HR,
+  match(ctx) {
+    return this.regex.exec(ctx.line)
+  },
+  handler() {
+    return {
+      token: { type: 'hr' },
+      linesConsumed: 1,
     }
   },
 }
@@ -772,7 +780,7 @@ function render(tokens: Token[]): string {
 function renderToken(token: Token): string {
   switch (token.type) {
     case 'heading':
-      return `<h${token.level}>${render(token.children)}</h${token.level}>`
+      return `<h${token.level}>${render(token.children).trim()}</h${token.level}>`
     case 'paragraph':
       return `<p>${render(token.children).trim()}</p>`
     case 'hr':
