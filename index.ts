@@ -798,7 +798,9 @@ function renderToken(token: Token): string {
     case 'text':
       return token.value
     case 'link':
-      return `<a href="${esc(token.href)}">${render(token.children)}</a>`
+      const url = URL.parse(token.href)
+      const href = url ? url.href : encodeURI(token.href)
+      return `<a href="${href}">${render(token.children)}</a>`
     case 'img':
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}" />`
     case 'list_item':

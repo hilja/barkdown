@@ -108,9 +108,21 @@ describe('barkdown', () => {
     expect(b('Foo\n=     ', o)).toBe('<h1>Foo</h1>')
     expect(b('Foo\n=x', o)).toBe('Foo=x')
   })
+  it('links in headings', () => {
+    const link = '# Foo [bar **baz**](https://example.com)'
+    const refLink = '# Foo [bar]\n\n[bar]: https://example.com'
+    expect(b(link)).toBe(
+      '<h1>Foo <a href="https://example.com/">bar <strong>baz</strong></a></h1>'
+    )
+    expect(b(refLink)).toBe(
+      '<h1>Foo <a href="https://example.com/">bar</a></h1>'
+    )
+  })
   it('setex h2 headings', () => {
     // Not a thematic break
     expect(b('Foo\n---')).toBe('<h2>Foo</h2>')
+    // Is a thematic break if two new lines
+    expect(b('Foo\n\n---')).toBe('<p>Foo</p><hr />')
     expect(b('Foo\n- -', o)).toBe('Foo- -')
     expect(b('Foo\n-', o)).toBe('<h2>Foo</h2>')
     expect(b('   Foo\n-', o)).toBe('<h2>Foo</h2>')
@@ -119,16 +131,15 @@ describe('barkdown', () => {
     expect(b('Foo\n-x', o)).toBe('Foo-x')
   })
   it('setex h2 should render an hr if after a list', () => {
-    const list = `- One\n---\n- Two`
-    expect(b(list)).toBe('<ul><li>One</li></ul><hr /><ul><li>Two</li></ul>')
+    expect(b(`- One\n---\n- Two`)).toBe(
+      '<ul><li>One</li></ul><hr /><ul><li>Two</li></ul>'
+    )
   })
   it('setex h2 should render an hr if after an atx heading', () => {
-    const list = `# Head\n---\n# Head`
-    expect(b(list)).toBe('<h1>Head</h1><hr /><h1>Head</h1>')
+    expect(b(`# Head\n---\n# Head`)).toBe('<h1>Head</h1><hr /><h1>Head</h1>')
   })
   it('setex h2 as hr if after blockquote heading', () => {
-    const list = `> Block\n---`
-    expect(b(list)).toBe('<blockquote>Block</blockquote><hr />')
+    expect(b(`> Block\n---`)).toBe('<blockquote>Block</blockquote><hr />')
   })
   it('atx h1 headings', () => {
     expect(b('# Foo bar baz')).toBe('<h1>Foo bar baz</h1>')
@@ -180,18 +191,77 @@ describe('barkdown', () => {
   /**
    * Links
    */
-  it('links', () => {
-    expect(b('[Snarkdown](https://github.com/developit/snarkdown)', o)).toBe(
-      '<a href="https://github.com/developit/snarkdown">Snarkdown</a>'
+  it('links: external', () => {
+    expect(b('[link](https://example.com)', o)).toBe(
+      '<a href="https://example.com/">link</a>'
+    )
+    expect(b('[link](https://example.com)')).toBe(
+      '<p><a href="https://example.com/">link</a></p>'
     )
   })
-
-  it('anchor links', () => {
-    expect(b('[Example](#example)', o)).toBe('<a href="#example">Example</a>')
+  it('links: internal', () => {
+    expect(b('[link](/foo)')).toBe('<p><a href="/foo">link</a></p>')
+    expect(b('[link](/foo)', o)).toBe('<a href="/foo">link</a>')
   })
+  it('links: anchor', () => {
+    expect(b('[link](#bar)')).toBe('<p><a href="#bar">link</a></p>')
+  })
+  it('links with a space between text and parens should not work', () => {
+    expect(b('[link] (#bar)')).toBe('<p>[link] (#bar)</p>')
+  })
+  it.todo('links with titles', () => {
+    const expected = '<p><a href="/foo" title="foo">link</a></p>'
+    expect(b('[link](/foo "foo")')).toBe(expected)
+    expect(b('[link](/foo\\t"foo")')).toBe(expected)
+    expect(b("[link](/foo 'foo')")).toBe(expected)
+    expect(b('[link](/foo (foo))')).toBe(expected)
+  })
+  it('links with empty url', () => {
+    expect(b('[link]()')).toBe('<p><a href="">link</a></p>')
+  })
+  it.todo('links with empty url using <>', () => {
+    expect(b('[link](<>)')).toBe('<p><a href="">link</a></p>')
+  })
+  it('links which are completely empty', () => {
+    expect(b('[]()')).toBe('<p><a href=""></a></p>')
+  })
+  it.todo('links with spaces should not render', () => {
+    expect(b('[link](/foo bar)')).toBe('<p>[link](/foo bar)</p>')
+  })
+  it.todo('links with spaces in pointy brackets should work', () => {
+    expect(b('[link](</foo bar>)')).toBe('<p><a href="/foo%20bar">link</a></p>')
+  })
+  it('links can’t have line endings', () => {
+    expect(b('[link](/foo\nbar)')).toBe('<p>[link](/foo\nbar)</p>')
+  })
+  it('hrefs are encoded', () => {
+    expect(b('[link](/foo\\bar)')).toBe('<p><a href="/foo%5Cbar">link</a></p>')
+  })
+  it('urls with balanced brackets should work', () => {
+    expect(b('[link [foo [bar]]](/uri)')).toBe(
+      '<p><a href="/uri">link [foo [bar]]</a></p>'
+    )
+  })
+  it('urls with unbalanced brackets should not work', () => {
+    expect(b('[link [foo bar]]](/uri)')).toBe('<p>[link [foo bar]]](/uri)</p>')
+    expect(b('[link] bar](/uri)')).toBe('<p>[link] bar](/uri)</p>')
+    expect(b('[link [bar](/uri)')).toBe('<p>[link <a href="/uri">bar</a></p>')
+  })
+  it.todo('urls with escaped unbalanced brackets should work', () => {
+    expect(b('[link \\[bar](/uri)')).toBe('<p><a href="/uri">link [bar</a></p>')
+  })
+
+  /**
+   * Reference links
+   */
   it('reference links', () => {
     expect(b('\nhello [World]!\n[world]: https://example.com', o)).toBe(
-      'hello <a href="https://example.com">World</a>!'
+      'hello <a href="https://example.com/">World</a>!'
+    )
+  })
+  it('reference links with formatting should not work', () => {
+    expect(b('hello [**World**]!\n[world]: https://example.com', o)).toBe(
+      'hello [**World**]!'
     )
   })
   it('orphaned reference links as text', () => {
@@ -201,12 +271,12 @@ describe('barkdown', () => {
   })
   it('reference links in non inline mode', () => {
     expect(b('\nhello [World]!\n[world]: https://example.com')).toBe(
-      '<p>hello <a href="https://example.com">World</a>!</p>'
+      '<p>hello <a href="https://example.com/">World</a>!</p>'
     )
   })
   it('reference links without excessive linebreaks', () => {
     expect(b('\nhello [World]!\n\n[world]: https://example.com', o)).toBe(
-      'hello <a href="https://example.com">World</a>!'
+      'hello <a href="https://example.com/">World</a>!'
     )
   })
 
@@ -416,10 +486,8 @@ hello
     expect(b(input)).toBe(expected)
   })
   it('parses nested markdown structures repeatedly', () => {
-    const input =
-      '# Foo [bar baz]\n\n[bar baz]: https://github.com/developit/snarkdown'
-    const expected =
-      '<h1>Foo <a href="https://github.com/developit/snarkdown">bar baz</a></h1>'
+    const input = '# Foo [bar baz]\n\n[bar baz]: https://example.com'
+    const expected = '<h1>Foo <a href="https://example.com/">bar baz</a></h1>'
     expect(Array.from({ length: 5 }, () => b(input, o))).toStrictEqual([
       expected,
       expected,
