@@ -130,31 +130,6 @@ const BULLET = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 
-function readEscape(text: string, start: number): BalancedResult | undefined {
-  if (text[start] !== '\\') return
-  // This is the escaped char, i.e. in `//[` it would be `[`
-  const escaped = text[start + 1]
-  return escaped && ESCAPABLE.test(escaped)
-    ? { value: escaped, end: start + 2 }
-    : undefined
-}
-
-/**
- * Unescapes markdown escapes in a string
- */
-function unescapeMdEscapes(text: string): string {
-  let out = ''
-  for (let i = 0; i < text.length; i++) {
-    const escaped = readEscape(text, i)
-    if (escaped) {
-      out += escaped.value
-      i = escaped.end - 1
-    } else out += text[i]!
-  }
-
-  return out
-}
-
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
   regex: CODE_BLOCK,
@@ -360,62 +335,6 @@ const BLOCK_RULES: BlockRule<any>[] = [
 // Last one removed
 const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
 
-function makeBlockCtx(
-  lines: string[],
-  index: number,
-  refs: Refs,
-  opts: Opts
-): BlockCtx {
-  return {
-    index,
-    prev: lines[index - 1] || '',
-    line: lines[index] || '',
-    next: lines[index + 1] || '',
-    lines,
-    opts,
-    refs,
-  }
-}
-
-function matchBlock(ctx: BlockCtx, rules: BlockRule<any>[] = BLOCK_RULES) {
-  for (const rule of rules) {
-    const match = rule.match(ctx)
-    if (match) return rule.handler(match, ctx, match.groups)
-  }
-  return null
-}
-
-function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
-  const tokens: Token[] = []
-  let i = 0
-
-  while (i < lines.length) {
-    const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
-    if (block) {
-      tokens.push(block.token)
-      i += block.linesConsumed
-      continue
-    }
-
-    const inlineLines: string[] = []
-    while (i < lines.length) {
-      const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
-      if (block) break
-      inlineLines.push(lines[i] || '')
-      i++
-    }
-
-    if (inlineLines.length > 0) {
-      tokens.push({
-        type: 'inline_root',
-        children: tokenizeInline(inlineLines.join('\n'), refs),
-      })
-    }
-  }
-
-  return tokens
-}
-
 const imgRule: InlineRule<'img'> = {
   name: 'img',
   regex: IMG,
@@ -480,6 +399,74 @@ const INLINE_RULES: InlineRule<any>[] = [
   strikeRule,
 ]
 
+function readEscape(text: string, start: number): BalancedResult | undefined {
+  if (text[start] !== '\\') return
+  // This is the escaped char, i.e. in `//[` it would be `[`
+  const escaped = text[start + 1]
+  return escaped && ESCAPABLE.test(escaped)
+    ? { value: escaped, end: start + 2 }
+    : undefined
+}
+
+/**
+ * Unescapes markdown escapes in a string
+ */
+function unescapeMdEscapes(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      out += escaped.value
+      i = escaped.end - 1
+    } else out += text[i]!
+  }
+
+  return out
+}
+
+function matchBlock(ctx: BlockCtx, rules: BlockRule<any>[] = BLOCK_RULES) {
+  for (const rule of rules) {
+    const match = rule.match(ctx)
+    if (match) return rule.handler(match, ctx, match.groups)
+  }
+  return null
+}
+
+function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
+  const tokens: Token[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
+    if (block) {
+      tokens.push(block.token)
+      i += block.linesConsumed
+      continue
+    }
+
+    const inlineLines: string[] = []
+    while (i < lines.length) {
+      const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
+      if (block) break
+      inlineLines.push(lines[i] || '')
+      i++
+    }
+
+    if (inlineLines.length > 0) {
+      tokens.push({
+        type: 'inline_root',
+        children: tokenizeInline(inlineLines.join('\n'), refs),
+      })
+    }
+  }
+
+  return tokens
+}
+
+function normalizeRefId(id: string): string {
+  return id.trim().toLowerCase()
+}
+
 /**
  * Extracts the groups from a regex match, typed according to the GroupMap.
  */
@@ -487,6 +474,52 @@ function getGroups<K extends keyof GroupMap>(
   match: RegExpExecArray | null
 ): GroupMap[K] | null {
   return (match?.groups as GroupMap[K] | undefined) ?? null
+}
+
+function esc(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+function makeBlockCtx(
+  lines: string[],
+  index: number,
+  refs: Refs,
+  opts: Opts
+): BlockCtx {
+  return {
+    index,
+    prev: lines[index - 1] || '',
+    line: lines[index] || '',
+    next: lines[index + 1] || '',
+    lines,
+    opts,
+    refs,
+  }
+}
+
+function createLinkToken(
+  label: string,
+  href: string,
+  refs: Refs,
+  title?: string
+): LinkToken {
+  return {
+    type: 'link',
+    href,
+    title,
+    children: tokenizeInline(label, refs),
+  }
+}
+
+function createTextToken(value: string): TextToken {
+  return {
+    type: 'text',
+    value,
+  }
 }
 
 /**
@@ -524,10 +557,6 @@ function readBalanced(
   }
 
   return undefined
-}
-
-function normalizeRefId(id: string): string {
-  return id.trim().toLowerCase()
 }
 
 function parseInlineLink(
@@ -600,27 +629,6 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   return out
 }
 
-function createLinkToken(
-  label: string,
-  href: string,
-  refs: Refs,
-  title?: string
-): LinkToken {
-  return {
-    type: 'link',
-    href,
-    title,
-    children: tokenizeInline(label, refs),
-  }
-}
-
-function createTextToken(value: string): TextToken {
-  return {
-    type: 'text',
-    value,
-  }
-}
-
 function tokenizeInlineWithBreaks(
   lines: string[],
   refs: Refs,
@@ -677,16 +685,10 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
 
   while (i < lines.length) {
     const ctx = makeBlockCtx(lines, i, refs, opts)
-
-    // - Skip empty lines in the beginning and end so we don't get empty p tags
-    // - Ref links are parsed with the scanner
-    if (ctx.line.trim() === '' || REF_LINK.test(ctx.line)) {
-      i++
-      continue
-    }
-
     const block = matchBlock(ctx)
-    if (!block) {
+
+    // Ref links are parsed with the scanner
+    if (REF_LINK.test(ctx.line) || !block) {
       i++
       continue
     }
@@ -893,14 +895,6 @@ function renderToken(token: Token): string {
     default:
       return ''
   }
-}
-
-function esc(str: string): string {
-  return str
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }
 
 export function barkdown(input: string, opts: Opts = {}): string {
