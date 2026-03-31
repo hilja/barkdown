@@ -14,7 +14,12 @@ type HeadingToken = { type: 'heading'; level: number; children: Token[] }
 type HrToken = { type: 'hr' }
 type ImgToken = { type: 'img'; alt: string; src: string }
 type InlineRootToken = { type: 'inline_root'; children: Token[] }
-type LinkToken = { type: 'link'; href: string; children: Token[] }
+type LinkToken = {
+  type: 'link'
+  href: string
+  title?: string
+  children: Token[]
+}
 type ListItemToken = { type: 'list_item'; children: Token[] }
 type ListToken = { type: 'list'; ordered: boolean; items: ListItemToken[] }
 type ParagraphToken = { type: 'paragraph'; children: Token[] }
@@ -71,6 +76,7 @@ type ParsedLinkMatch =
       end: number
       href: string
       label: string
+      title?: string
     }
   | {
       type: 'reference'
@@ -122,7 +128,7 @@ const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const BULLET = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
-const HARD_BREAK = /  |\\$/
+const HARD_BREAK = /(?:  |\\)$/
 
 function readEscape(text: string, start: number): BalancedResult | undefined {
   if (text[start] !== '\\') return
@@ -524,6 +530,30 @@ function normalizeRefId(id: string): string {
   return id.trim().toLowerCase()
 }
 
+function parseInlineLink(
+  text: string,
+  start: number
+): { end: number; href: string; title?: string } | undefined {
+  const link = readBalanced(text, start, '(', ')')
+  if (!link) return
+
+  const value = link.value.trimEnd()
+  // Split the value on space(s) or tab(s), trim, and make sure we only get 2
+  const [href, title] = value
+    .split(/(?: |\\t)+/)
+    .map((x, i) =>
+      i === 0 ? x.trim() : x.replace(/^(?:"|'|\()|(?:"|'|\))$/g, '').trim()
+    )
+    .filter(Boolean)
+    .slice(0, 2)
+
+  return {
+    end: link.end,
+    href: unescapeMdEscapes(href ?? value),
+    title: title ? unescapeMdEscapes(title) : undefined,
+  }
+}
+
 function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[start] !== '[') return
 
@@ -533,13 +563,14 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   // Normal links: [link](#bar)
   // Note that `label.value` can be an img: `[![](foo.png)](#foo)`
   if (text[label.end] === '(') {
-    const href = readBalanced(text, label.end, '(', ')')
-    if (!href) return
+    const link = parseInlineLink(text, label.end)
+    if (!link) return
     return {
       type: 'inline',
       label: label.value,
-      href: unescapeMdEscapes(href.value),
-      end: href.end,
+      href: link.href,
+      title: link.title,
+      end: link.end,
     }
   }
 
@@ -561,10 +592,16 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   return out
 }
 
-function createLinkToken(label: string, href: string, refs: Refs): LinkToken {
+function createLinkToken(
+  label: string,
+  href: string,
+  refs: Refs,
+  title?: string
+): LinkToken {
   return {
     type: 'link',
     href,
+    title,
     children: tokenizeInline(label, refs),
   }
 }
@@ -701,7 +738,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       }
 
       // Inline links already contain their href directly
-      tokens.push(createLinkToken(link.label, link.href, refs))
+      tokens.push(createLinkToken(link.label, link.href, refs, link.title))
       cursor = link.end
       continue
     }
@@ -825,7 +862,8 @@ function renderToken(token: Token): string {
     case 'link':
       const url = URL.parse(token.href)
       const href = url ? url.href : encodeURI(token.href)
-      return `<a href="${href}">${render(token.children)}</a>`
+      const title = token.title ? ` title="${esc(token.title)}"` : ''
+      return `<a href="${href}"${title}>${render(token.children)}</a>`
     case 'img':
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}" />`
     case 'list_item':

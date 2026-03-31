@@ -209,12 +209,17 @@ describe('barkdown', () => {
   it('links with a space between text and parens should not work', () => {
     expect(b('[link] (#bar)')).toBe('<p>[link] (#bar)</p>')
   })
-  it.todo('links with titles', () => {
+  it('links with titles', () => {
     const expected = '<p><a href="/foo" title="foo">link</a></p>'
-    expect(b('[link](/foo "foo")')).toBe(expected)
+    expect(b('[link](/foo "  foo   " "ignored")')).toBe(expected)
+    expect(b('[link](/foo  "foo")')).toBe(expected)
+    expect(b('[link](/foo   "foo"  )')).toBe(expected)
     expect(b('[link](/foo\\t"foo")')).toBe(expected)
+    expect(b('[link](/foo\\t\\t"foo")')).toBe(expected)
     expect(b("[link](/foo 'foo')")).toBe(expected)
+    expect(b("[link](/foo  'foo'  )")).toBe(expected)
     expect(b('[link](/foo (foo))')).toBe(expected)
+    expect(b('[link](/foo  (foo)  )')).toBe(expected)
   })
   it('links where label is img', () => {
     expect(b('[![](foo.png)](#foo)')).toBe(
