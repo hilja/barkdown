@@ -122,6 +122,7 @@ const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const BULLET = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
+const HARD_BREAK = /  |\\$/
 
 function readEscape(text: string, start: number): BalancedResult | undefined {
   if (text[start] !== '\\') return
@@ -606,9 +607,8 @@ function tokenizeInlineWithBreaks(
 
     // Hard line breaks, a double-space or a backslash, trim them out
     // from the line though
-    const hardBreak = /  |\\$/
-    const hasHardBreak = hardBreak.test(line)
-    const cleanLine = hasHardBreak ? line.replace(hardBreak, '').trim() : line
+    const hasHardBreak = HARD_BREAK.test(line)
+    const cleanLine = hasHardBreak ? line.replace(HARD_BREAK, '').trim() : line
 
     result.push(...tokenizeInline(cleanLine, refs))
     seen = true
