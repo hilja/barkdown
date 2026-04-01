@@ -8,12 +8,12 @@
   "license": "ISC",
   "author": "hilja",
   "files": [
-    "dist/index.js"
+    "dist/index.js",
+    "dist/index.d.ts"
   ],
   "main": "dist/index.js",
   "scripts": {
-    "buikd": "tsgo",
-    "build": "tsgo",
+    "build": "tsgo -p tsconfig.prod.json",
     "format": "oxfmt",
     "lint": "oxlint --type-check",
     "test": "vitest"
