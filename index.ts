@@ -52,7 +52,6 @@ type InlineRule<K extends keyof GroupMap> = {
 type Refs = Record<string, string>
 type BlockCtx = {
   index: number
-  prev: string
   line: string
   next: string
   lines: string[]
@@ -61,8 +60,13 @@ type BlockCtx = {
 }
 type InlineCtx = {
   refs: Refs
-  text: string
 }
+/**
+ * Parser options.
+ *
+ * - `inline`: render without wrapping block content in paragraphs
+ * - `targetBlank`: add `target="_blank"` and `rel="noreferrer"` to links
+ */
 export type Opts = {
   inline?: boolean
   targetBlank?: boolean
@@ -126,61 +130,9 @@ const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
 
 // Utils
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
-const OL_BULLET = /\d+\./
+const ORDERED_LIST_MARKER = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
-
-function createMatch<K extends keyof GroupMap>(
-  value: string,
-  groups: GroupMap[K]
-): RegExpExecArray {
-  return Object.assign([value], {
-    index: 0,
-    input: value,
-    groups,
-  }) as unknown as RegExpExecArray
-}
-
-function scanFencedCodeBlock(
-  lines: string[],
-  start: number
-): RegExpExecArray | null {
-  const first = lines[start] ?? ''
-  const open = FENCE.exec(first)
-  if (!open?.groups) return null
-
-  const { fence, lang } = open.groups
-  for (let i = start + 1; i < lines.length; i++) {
-    if (lines[i] !== fence) continue
-
-    const code = lines.slice(start + 1, i).join('\n')
-    const full = lines.slice(start, i + 1).join('\n')
-    return createMatch(full, { code, lang })
-  }
-
-  return null
-}
-
-function scanIndentedCodeBlock(
-  lines: string[],
-  start: number
-): RegExpExecArray | null {
-  const block: string[] = []
-
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i] ?? ''
-    if (!INDENT.test(line)) break
-    block.push(line)
-  }
-
-  if (block.length === 0) return null
-
-  const code = block
-    .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
-    .join('\n')
-
-  return createMatch(block.join('\n'), { code })
-}
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
@@ -454,6 +406,58 @@ const INLINE_RULES: InlineRule<any>[] = [
   strikeRule,
 ]
 
+function createMatch<K extends keyof GroupMap>(
+  value: string,
+  groups: GroupMap[K]
+): RegExpExecArray {
+  return Object.assign([value], {
+    index: 0,
+    input: value,
+    groups,
+  }) as unknown as RegExpExecArray
+}
+
+function scanFencedCodeBlock(
+  lines: string[],
+  start: number
+): RegExpExecArray | null {
+  const first = lines[start] ?? ''
+  const open = FENCE.exec(first)
+  if (!open?.groups) return null
+
+  const { fence, lang } = open.groups
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i] !== fence) continue
+
+    const code = lines.slice(start + 1, i).join('\n')
+    const full = lines.slice(start, i + 1).join('\n')
+    return createMatch(full, { code, lang })
+  }
+
+  return null
+}
+
+function scanIndentedCodeBlock(
+  lines: string[],
+  start: number
+): RegExpExecArray | null {
+  const block: string[] = []
+
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    if (!INDENT.test(line)) break
+    block.push(line)
+  }
+
+  if (block.length === 0) return null
+
+  const code = block
+    .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
+    .join('\n')
+
+  return createMatch(block.join('\n'), { code })
+}
+
 function readEscape(text: string, start: number): BalancedResult | undefined {
   if (text[start] !== '\\') return
   // This is the escaped char, i.e. in `//[` it would be `[`
@@ -550,7 +554,6 @@ function makeBlockCtx(
 ): BlockCtx {
   return {
     index,
-    prev: lines[index - 1] || '',
     line: lines[index] || '',
     next: lines[index + 1] || '',
     lines,
@@ -928,7 +931,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
       }
 
-      tokens.push(rule.handler(match.groups, { text, refs }, match))
+      tokens.push(rule.handler(match.groups, { refs }, match))
       cursor = nextCursor
       matched = true
       break
@@ -952,7 +955,7 @@ function parseList(
 ): [ListToken, number] {
   const root: ListToken = {
     type: 'list',
-    ordered: OL_BULLET.test(lines[start] ?? ''),
+    ordered: ORDERED_LIST_MARKER.test(lines[start] ?? ''),
     items: [],
   }
   const stack: Stack[] = [{ indent: 0, list: root }]
@@ -979,7 +982,7 @@ function parseList(
       // Create nested list
       const newList: ListToken = {
         type: 'list',
-        ordered: OL_BULLET.test(group.marker),
+        ordered: ORDERED_LIST_MARKER.test(group.marker),
         items: [],
       }
 
