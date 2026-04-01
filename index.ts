@@ -335,6 +335,16 @@ const BLOCK_RULES: BlockRule<any>[] = [
 // Last one removed
 const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
 
+const htmlRule = {
+  name: 'html',
+  match(text: string, start: number) {
+    return readHtmlElement(text, start)
+  },
+  handler(match: BalancedResult) {
+    return createTextToken(match.value)
+  },
+}
+
 const imgRule: InlineRule<'img'> = {
   name: 'img',
   regex: IMG,
@@ -463,6 +473,9 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
   return tokens
 }
 
+/**
+ * Refs are case insensitive
+ */
 function normalizeRefId(id: string): string {
   return id.trim().toLowerCase()
 }
@@ -629,6 +642,99 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   return out
 }
 
+function readHtmlOpenTag(
+  text: string,
+  start: number
+): { end: number; tag: string } | undefined {
+  if (text[start] !== '<') return
+
+  const first = text[start + 1]
+  if (!first || !/[A-Za-z]/.test(first)) return
+
+  let i = start + 2
+  while (i < text.length && /[0-9A-Za-z-]/.test(text[i]!)) i++
+
+  const tag = text.slice(start + 1, i)
+  let quote: '"' | "'" | '' = ''
+
+  while (i < text.length) {
+    const char = text[i]!
+
+    if (quote) {
+      if (char === quote) quote = ''
+      i++
+      continue
+    }
+
+    if (char === '"' || char === "'") {
+      quote = char
+      i++
+      continue
+    }
+
+    if (char === '>') {
+      return { tag, end: i + 1 }
+    }
+
+    i++
+  }
+
+  return undefined
+}
+
+function readHtmlCloseTag(
+  text: string,
+  start: number,
+  tag: string
+): number | undefined {
+  if (text[start] !== '<' || text[start + 1] !== '/') return
+
+  const nameStart = start + 2
+  const nameEnd = nameStart + tag.length
+  if (text.slice(nameStart, nameEnd) !== tag) return
+
+  const next = text[nameEnd]
+  if (next && /[0-9A-Za-z-]/.test(next)) return
+
+  let i = nameEnd
+  while (i < text.length && /\s/.test(text[i]!)) i++
+
+  return text[i] === '>' ? i + 1 : undefined
+}
+
+function readHtmlElement(
+  text: string,
+  start: number
+): BalancedResult | undefined {
+  const open = readHtmlOpenTag(text, start)
+  if (!open) return
+
+  let depth = 1
+  let cursor = open.end
+
+  while (cursor < text.length) {
+    const closeEnd = readHtmlCloseTag(text, cursor, open.tag)
+    if (closeEnd) {
+      depth--
+      cursor = closeEnd
+      if (depth === 0) {
+        return { value: text.slice(start, cursor), end: cursor }
+      }
+      continue
+    }
+
+    const nested = readHtmlOpenTag(text, cursor)
+    if (nested?.tag === open.tag) {
+      depth++
+      cursor = nested.end
+      continue
+    }
+    cursor++
+  }
+
+  return undefined
+}
+
 function tokenizeInlineWithBreaks(
   lines: string[],
   refs: Refs,
@@ -718,7 +824,17 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       continue
     }
 
-    // Try the scanner first so nested labels like `[![](a.png)](url)` work
+    // Handle HTML
+    if (text[cursor] === '<') {
+      const html = htmlRule.match(text, cursor)
+      if (html) {
+        tokens.push(htmlRule.handler(html))
+        cursor = html.end
+        continue
+      }
+    }
+
+    // Handle links
     if (text[cursor] === '[') {
       const link = parseLinkAt(text, cursor)
 

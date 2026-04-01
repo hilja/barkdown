@@ -491,6 +491,30 @@ hello
   })
 
   /**
+   * Markdown in HTML
+   */
+  it('should not parse markdown inside html tags', () => {
+    expect(b('<html>foo **bar**</html>')).toBe(
+      '<p><html>foo **bar**</html></p>'
+    )
+  })
+  it('should not parse markdown inside html tags with attributes', () => {
+    expect(b('<div class="note" data-id="123">foo **bar** _baz_</div>')).toBe(
+      '<p><div class="note" data-id="123">foo **bar** _baz_</div></p>'
+    )
+  })
+  it('should not parse markdown inside custom html tags', () => {
+    expect(b('<x-widget foo="bar">foo **bar** [baz](#qux)</x-widget>')).toBe(
+      '<p><x-widget foo="bar">foo **bar** [baz](#qux)</x-widget></p>'
+    )
+  })
+  it('html should keep whitespace', () => {
+    expect(b('<a  /><b2 \ndata="foo" >')).toBe(
+      '<p><a  /><b2 \ndata="foo" ></p>'
+    )
+  })
+
+  /**
    * Repeated structures
    */
   it('parses the same markdown repeatedly without leaking regex state', () => {
