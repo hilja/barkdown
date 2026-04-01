@@ -32,9 +32,9 @@ type BlockRule<K extends keyof GroupMap> = {
   regex: RegExp
   match: (ctx: BlockCtx) => RegExpExecArray | null
   handler: (
-    match: RegExpExecArray,
+    groups: GroupMap[K],
     ctx: BlockCtx,
-    groups: GroupMap[K]
+    match: RegExpExecArray
   ) => {
     token: Token
     linesConsumed: number
@@ -44,9 +44,9 @@ type InlineRule<K extends keyof GroupMap> = {
   name: string
   regex: RegExp
   handler: (
-    match: RegExpExecArray,
+    groups: GroupMap[K],
     ctx: InlineCtx,
-    groups: GroupMap[K]
+    match: RegExpExecArray
   ) => Token
 }
 type Refs = Record<string, string>
@@ -136,10 +136,9 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
   match(ctx) {
     const remaining = ctx.lines.slice(ctx.index).join('\n')
     const match = this.regex.exec(remaining)
-    if (match?.index === 0) return match
-    return null
+    return match?.index === 0 ? match : null
   },
-  handler(match, _ctx, group) {
+  handler(group, _ctx, match) {
     return {
       token: {
         type: 'code_block',
@@ -157,10 +156,9 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
   match(ctx) {
     const remaining = ctx.lines.slice(ctx.index).join('\n')
     const match = this.regex.exec(remaining)
-    if (match?.index === 0) return match
-    return null
+    return match?.index === 0 ? match : null
   },
-  handler(match, _ctx, group) {
+  handler(group, _ctx, match) {
     return {
       token: {
         type: 'code_block',
@@ -182,7 +180,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
   match(ctx) {
     return this.regex.exec(ctx.line)
   },
-  handler(_match, { index, lines, refs, opts }) {
+  handler(_group, { index, lines, refs, opts }) {
     const quotedLines: string[] = []
     let i = index
 
@@ -211,7 +209,7 @@ const atxRule: BlockRule<'atx'> = {
   match(ctx) {
     return this.regex.exec(ctx.line)
   },
-  handler(_match, ctx, group) {
+  handler(group, ctx) {
     let text = group.text
     // Trim the optional closing sequences and stray whitespace
     while (ATX_CLOSING.test(text)) text = text.replace(ATX_CLOSING, '')
@@ -233,7 +231,7 @@ const setexRule: BlockRule<'setex'> = {
   match(ctx) {
     return this.regex.exec(ctx.line + '\n' + ctx.next)
   },
-  handler(_match, ctx, group) {
+  handler(group, ctx) {
     return {
       token: {
         type: 'heading',
@@ -266,7 +264,7 @@ const listRule: BlockRule<'listItem'> = {
   match(ctx) {
     return this.regex.exec(ctx.line)
   },
-  handler(_match, { lines, index, refs }) {
+  handler(_groups, { lines, index, refs }) {
     const [token, nextIndex] = parseList(lines, index, refs)
     return {
       token,
@@ -281,7 +279,7 @@ const paragraphRule: BlockRule<any> = {
   match(ctx) {
     return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
   },
-  handler(_match, ctx) {
+  handler(_groups, ctx) {
     const lines: string[] = []
     let i = ctx.index
 
@@ -348,7 +346,7 @@ const htmlRule = {
 const imgRule: InlineRule<'img'> = {
   name: 'img',
   regex: IMG,
-  handler(_match, _ctx, groups) {
+  handler(groups) {
     return {
       type: 'img',
       alt: groups.alt,
@@ -360,7 +358,7 @@ const imgRule: InlineRule<'img'> = {
 const strongRule: InlineRule<'strong'> = {
   name: 'strong',
   regex: STRONG,
-  handler(_match, ctx, group) {
+  handler(group, ctx) {
     return {
       type: 'strong',
       children: tokenizeInline(group.text, ctx.refs),
@@ -371,7 +369,7 @@ const strongRule: InlineRule<'strong'> = {
 const emRule: InlineRule<'em'> = {
   name: 'em',
   regex: EM,
-  handler(_match, ctx, group) {
+  handler(group, ctx) {
     return {
       type: 'em',
       children: tokenizeInline(group.text, ctx.refs),
@@ -382,7 +380,7 @@ const emRule: InlineRule<'em'> = {
 const codeRule: InlineRule<'code'> = {
   name: 'code',
   regex: CODE,
-  handler(_match, _ctx, group) {
+  handler(group) {
     return {
       type: 'code',
       code: group.code,
@@ -393,7 +391,7 @@ const codeRule: InlineRule<'code'> = {
 const strikeRule: InlineRule<'strike'> = {
   name: 'strike',
   regex: STRIKE,
-  handler(_match, ctx, group) {
+  handler(group, ctx) {
     return {
       type: 'strike',
       children: tokenizeInline(group.text, ctx.refs),
@@ -437,7 +435,7 @@ function unescapeMdEscapes(text: string): string {
 function matchBlock(ctx: BlockCtx, rules: BlockRule<any>[] = BLOCK_RULES) {
   for (const rule of rules) {
     const match = rule.match(ctx)
-    if (match) return rule.handler(match, ctx, match.groups)
+    if (match) return rule.handler(match.groups, ctx, match)
   }
   return null
 }
@@ -883,7 +881,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
       }
 
-      tokens.push(rule.handler(match, { text, refs }, match.groups))
+      tokens.push(rule.handler(match.groups, { text, refs }, match))
       cursor = nextCursor
       matched = true
       break
