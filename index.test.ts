@@ -188,7 +188,7 @@ describe('barkdown', () => {
     expect(b('### 2.1 Tiny')).toBe('<h3>2.1 Tiny</h3>')
     expect(b('#### 2.2 baz')).toBe('<h4>2.2 baz</h4>')
   })
-  it.todo('atx headings can be empty', () => {
+  it('atx headings can be empty', () => {
     expect(b('##')).toBe('<h2></h2>')
     expect(b('## ##')).toBe('<h2></h2>')
   })
