@@ -1065,6 +1065,7 @@ function renderToken(token: Token, opts: Opts): string {
 }
 
 export function barkdown(input: string, opts: Opts = {}): string {
+  input = input.replaceAll('\u0000', '\uFFFD')
   const lines = input.split('\n')
   const refs = extractReferences(lines)
   const tokens = tokenizeBlocks(lines, refs, opts)
