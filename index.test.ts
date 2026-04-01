@@ -413,10 +413,10 @@ describe('barkdown', () => {
       expect(b('` `` `')).toBe('<p><code>``</code></p>')
       expect(b('`  ``  `')).toBe('<p><code> `` </code></p>')
     })
-    it.todo('previous opening should be ignored if new open/close pair found', () => {
+    it('previous opening should be ignored if new open/close pair found', () => {
       expect(b('`foo``bar``')).toBe('<p>`foo<code>bar</code></p>')
     })
-    it.todo('no hard breaks', () => {
+    it('no hard breaks', () => {
       expect(b('``\nfoo\nbar  \nbaz\n``')).toBe(
         '<p><code>foo bar   baz</code></p>'
       )
@@ -431,9 +431,11 @@ describe('barkdown', () => {
       expect(b('`foo\nbar\nbaz`')).toBe('<p><code>foo bar baz</code></p>')
       // But spaces after line endings are kept
       expect(b('`foo\nbar\n   baz`')).toBe('<p><code>foo bar    baz</code></p>')
+      expect(b('``\nfoo \n``')).toBe('<p><code>foo </code></p>')
     })
     it('interior spaces are not collapsed', () => {
       expect(b('`foo    baz`')).toBe('<p><code>foo    baz</code></p>')
+      expect(b('`foo   bar \nbaz`')).toBe('<p><code>foo   bar  baz</code></p>')
     })
     it('surrounding spaces are collapsed', () => {
       // Only spaces, not unicode whitespace
@@ -442,6 +444,19 @@ describe('barkdown', () => {
     it('surrounding spaces collapsed only if equal on both sides', () => {
       expect(b('` foo bar`')).toBe('<p><code> foo bar</code></p>')
       expect(b('`  foo bar`')).toBe('<p><code>  foo bar</code></p>')
+    })
+    it('backslashes are treated literally', () => {
+      expect(b('`foo\\`bar`')).toBe('<p><code>foo\\</code>bar`</p>')
+    })
+    it.todo('Code spans have higher precedence than any other inline constructs', () => {
+      // expect(b('*foo`*`')).toBe('<p>*foo<code>*</code></p>')
+      expect(b('[not a `link](/foo`)')).toBe(
+        '<p>[not a <code>link](/foo</code>)</p>'
+      )
+      expect(b('`<a href="`">`')).toBe(
+        '<p><code>&lt;a href=&quot;</code>&quot;&gt;`</p>'
+      )
+      expect(b('<a href="`">`')).toBe('<p><a href="`">`</p>')
     })
     it('inline code is escaped', () => {
       expect(b('a `<">` b')).toBe('<p>a <code>&lt;&quot;&gt;</code> b</p>')

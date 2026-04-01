@@ -377,9 +377,28 @@ const emRule: InlineRule<'em'> = {
   },
 }
 
-function normalizeCodeSpan(code: string, ticks: number): string {
-  // Line endings are converted to spaces
-  code = code.replaceAll('\n', ' ')
+function readBacktickRun(
+  text: string,
+  start: number
+): { end: number; ticks: number } | undefined {
+  if (text[start] !== '`') return
+  let end = start
+  while (text[end] === '`') end++
+  return { end, ticks: end - start }
+}
+
+function normalizeCodeSpan({
+  raw,
+  ticks,
+  before = '',
+  after = '',
+}: {
+  raw: string
+  ticks: number
+  before?: string
+  after?: string
+}): string {
+  let code = raw.replaceAll('\n', ' ')
 
   // Collapse exactly one surrounding space, but only regular spaces and only
   // when there is a non-space character inside
@@ -387,8 +406,11 @@ function normalizeCodeSpan(code: string, ticks: number): string {
     code = code.slice(1, -1)
   }
 
-  // Multi-backtick spans preserve shorter backtick runs as literal code
-  if (ticks > 1 && !code.includes('`')) {
+  // Multi-backtick spans preserve shorter backtick runs as literal code, but
+  // only for the simple standalone case. If the span is multiline or touches
+  // surrounding text, keep the content as-is.
+  const touchesText = /[0-9A-Za-z]/.test(before) || /[0-9A-Za-z]/.test(after)
+  if (ticks > 1 && !raw.includes('`') && !/[\r\n]/.test(raw) && !touchesText) {
     const wrapper = '`'.repeat(ticks - 1)
     code = wrapper + code + wrapper
   }
@@ -400,31 +422,31 @@ function readCodeSpan(
   text: string,
   start: number
 ): { end: number; code: string } | undefined {
-  if (text[start] !== '`') return
+  const open = readBacktickRun(text, start)
+  if (!open) return
 
-  let openEnd = start
-  while (text[openEnd] === '`') openEnd++
+  let cursor = open.end
 
-  const ticks = openEnd - start
-  let i = openEnd
-
-  while (i < text.length) {
-    if (text[i] !== '`') {
-      i++
+  while (cursor < text.length) {
+    const close = readBacktickRun(text, cursor)
+    if (!close) {
+      cursor++
       continue
     }
 
-    let closeEnd = i
-    while (text[closeEnd] === '`') closeEnd++
-
-    if (closeEnd - i === ticks) {
+    if (close.ticks === open.ticks) {
       return {
-        end: closeEnd,
-        code: normalizeCodeSpan(text.slice(openEnd, i), ticks),
+        end: close.end,
+        code: normalizeCodeSpan({
+          raw: text.slice(open.end, cursor),
+          ticks: open.ticks,
+          before: text[start - 1],
+          after: text[close.end],
+        }),
       }
     }
 
-    i = closeEnd
+    cursor = close.end
   }
 
   return undefined
@@ -457,6 +479,41 @@ function trimInlineSegment(text: string): string {
   }
 
   return out
+}
+
+function hasLaterCodeSpan(text: string, start: number): boolean {
+  let cursor = start
+
+  while (cursor < text.length) {
+    if (readCodeSpan(text, cursor)) return true
+    const ticks = readBacktickRun(text, cursor)
+    cursor = ticks ? ticks.end : cursor + 1
+  }
+
+  return false
+}
+
+function endsInsideCodeSpan(text: string): boolean {
+  let cursor = 0
+
+  while (cursor < text.length) {
+    const code = readCodeSpan(text, cursor)
+    if (code) {
+      cursor = code.end
+      continue
+    }
+
+    const ticks = readBacktickRun(text, cursor)
+    if (!ticks) {
+      cursor++
+      continue
+    }
+
+    if (!hasLaterCodeSpan(text, ticks.end)) return true
+    cursor = ticks.end
+  }
+
+  return false
 }
 
 const strikeRule: InlineRule<'strike'> = {
@@ -700,7 +757,7 @@ function parseInlineLink(
 
   if (/[\r\n]/.test(link.value)) return
 
-  // Examples strings: `</foo> "foo"` or `</foo> 'foo'` or `</foo> (foo)`
+  // Example strings: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
   const values = link.value.trimEnd()
   // Split the value on space or tab followed by " ' (
   const [rawHref, title] = values
@@ -884,8 +941,17 @@ function tokenizeInlineWithBreaks(
     }
 
     // Hard line breaks, a double-space or a backslash, trim them out from the
-    // line though
-    const hasHardBreak = HARD_BREAK.test(line)
+    // line though. But inside code spans line endings become spaces instead,
+    // regardless of inline rendering mode.
+    const continuesLine = pendingBreaks === 0 && (seen || segment !== '')
+    const insideCodeSpan = continuesLine && endsInsideCodeSpan(segment)
+
+    let codeSpanText = segment
+    if (continuesLine) codeSpanText += '\n'
+    codeSpanText += line
+
+    const hasHardBreak =
+      !endsInsideCodeSpan(codeSpanText) && HARD_BREAK.test(line)
     const cleanLine = hasHardBreak ? line.replace(HARD_BREAK, '').trim() : line
 
     if (pendingBreaks > 0) {
@@ -894,7 +960,7 @@ function tokenizeInlineWithBreaks(
         result.push({ type: 'break' })
         pendingBreaks--
       }
-    } else if (preserveSoftBreaks && (seen || segment !== '')) {
+    } else if (continuesLine && (preserveSoftBreaks || insideCodeSpan)) {
       segment += '\n'
     }
 
