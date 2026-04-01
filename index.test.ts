@@ -94,6 +94,11 @@ describe('barkdown', () => {
     expect(b('Fo \\**bar** baz', o)).toBe('Fo *<em>bar</em>* baz')
     expect(b('Fo \\__bar__ baz', o)).toBe('Fo _<em>bar</em>_ baz')
   })
+  it('escaping formatting and link markers keeps them literal', () => {
+    expect(b('\\*foo\\*', o)).toBe('*foo*')
+    expect(b('\\[foo](/bar)', o)).toBe('[foo](/bar)')
+    expect(b('foo \\~~bar~~ baz', o)).toBe('foo ~~bar~~ baz')
+  })
 
   /**
    * Headings
@@ -285,6 +290,12 @@ describe('barkdown', () => {
   it('hrefs with escaped brackets should work', () => {
     expect(b('[link](/foo\\[bar)')).toBe('<p><a href="/foo%5Bbar">link</a></p>')
   })
+  it('malformed links degrade predictably', () => {
+    expect(b('[link](/foo')).toBe('<p>[link](/foo</p>')
+    expect(b('[link(/foo)')).toBe('<p>[link(/foo)</p>')
+    expect(b('[link][]')).toBe('<p>[link][]</p>')
+    expect(b('[link](/foo))')).toBe('<p><a href="/foo">link</a>)</p>')
+  })
 
   /**
    * Reference links
@@ -355,6 +366,27 @@ describe('barkdown', () => {
 `
     expect(b(list)).toBe(
       '<ul><li>One<ul><li>Two<ul><li>Three</li></ul></li><li>Four</li></ul></li><li>Five</li></ul>'
+    )
+  })
+  it('supports mixed ordered and unordered nested lists', () => {
+    const list = `
+- One
+  1. Two
+  2. Three
+- Four
+`
+    expect(b(list)).toBe(
+      '<ul><li>One<ol><li>Two</li><li>Three</li></ol></li><li>Four</li></ul>'
+    )
+  })
+  it('dedents nested lists back to an ordered root', () => {
+    const list = `
+1. One
+   - Two
+2. Three
+`
+    expect(b(list)).toBe(
+      '<ol><li>One<ul><li>Two</li></ul></li><li>Three</li></ol>'
     )
   })
   it('ordered lists', () => {
@@ -480,6 +512,28 @@ hello
   it('thematic break followed by setex heading in blockquote', () => {
     const md = '> ---\n> Foo\n> ---'
     expect(b(md)).toBe('<blockquote><hr /><h2>Foo</h2></blockquote>')
+  })
+  it('mixed inline text and lists in blockquotes', () => {
+    const md = `
+> Foo
+> - one
+> - two
+> Bar
+`
+    expect(b(md)).toBe(
+      '<blockquote>Foo<ul><li>one</li><li>two</li></ul>Bar</blockquote>'
+    )
+  })
+  it('handles thematic breaks, inline text, and lists in blockquotes', () => {
+    const md = `
+> Foo
+> ---
+> Bar
+> - baz
+`
+    expect(b(md)).toBe(
+      '<blockquote><h2>Foo</h2>Bar<ul><li>baz</li></ul></blockquote>'
+    )
   })
 
   /**
