@@ -199,6 +199,11 @@ describe('barkdown', () => {
       '<p><a href="https://example.com/">link</a></p>'
     )
   })
+  it('links: target blank', () => {
+    expect(b('[link](https://example.com)', { targetBlank: true })).toBe(
+      '<p><a href="https://example.com/" target="_blank" rel="noreferrer">link</a></p>'
+    )
+  })
   it('links: internal', () => {
     expect(b('[link](/foo)')).toBe('<p><a href="/foo">link</a></p>')
     expect(b('[link](/foo)', o)).toBe('<a href="/foo">link</a>')

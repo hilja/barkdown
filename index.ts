@@ -63,8 +63,9 @@ type InlineCtx = {
   refs: Refs
   text: string
 }
-type Opts = {
+export type Opts = {
   inline?: boolean
+  targetBlank?: boolean
 }
 type BalancedResult = {
   end: number
@@ -959,41 +960,42 @@ function extractReferences(lines: string[]) {
   return refs
 }
 
-function render(tokens: Token[]): string {
-  return tokens.map(renderToken).join('')
+function render(tokens: Token[], opts: Opts): string {
+  return tokens.map(token => renderToken(token, opts)).join('')
 }
 
-function renderToken(token: Token): string {
+function renderToken(token: Token, opts: Opts): string {
   switch (token.type) {
     case 'heading':
-      return `<h${token.level}>${render(token.children).trim()}</h${token.level}>`
+      return `<h${token.level}>${render(token.children, opts).trim()}</h${token.level}>`
     case 'paragraph':
-      return `<p>${render(token.children).trim()}</p>`
+      return `<p>${render(token.children, opts).trim()}</p>`
     case 'hr':
       return '<hr />'
     case 'break':
       return '<br />'
     case 'inline_root':
-      return render(token.children)
+      return render(token.children, opts)
     case 'strong':
-      return `<strong>${render(token.children)}</strong>`
+      return `<strong>${render(token.children, opts)}</strong>`
     case 'strike':
-      return `<s>${render(token.children)}</s>`
+      return `<s>${render(token.children, opts)}</s>`
     case 'em':
-      return `<em>${render(token.children)}</em>`
+      return `<em>${render(token.children, opts)}</em>`
     case 'text':
       return token.value
     case 'link':
       const url = URL.parse(token.href)
       const href = url ? url.href : encodeURI(token.href)
       const title = token.title ? ` title="${esc(token.title)}"` : ''
-      return `<a href="${href}"${title}>${render(token.children)}</a>`
+      const target = opts.targetBlank ? ' target="_blank" rel="noreferrer"' : ''
+      return `<a href="${href}"${title}${target}>${render(token.children, opts)}</a>`
     case 'img':
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}" />`
     case 'list_item':
-      return `<li>${render(token.children)}</li>`
+      return `<li>${render(token.children, opts)}</li>`
     case 'blockquote':
-      return `<blockquote>${render(token.children)}</blockquote>`
+      return `<blockquote>${render(token.children, opts)}</blockquote>`
     case 'code':
       return `<code>${esc(token.code)}</code>`
     case 'code_block': {
@@ -1004,7 +1006,7 @@ function renderToken(token: Token): string {
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
       return `<${tag}>${token.items
-        .map(item => `<li>${render(item.children)}</li>`)
+        .map(item => `<li>${render(item.children, opts)}</li>`)
         .join('')}</${tag}>`
     default:
       return ''
@@ -1016,5 +1018,5 @@ export function barkdown(input: string, opts: Opts = {}): string {
   const refs = extractReferences(lines)
   const tokens = tokenizeBlocks(lines, refs, opts)
 
-  return render(tokens)
+  return render(tokens, opts)
 }
