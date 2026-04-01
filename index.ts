@@ -124,7 +124,6 @@ const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/y
 const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>.+?)\1(?![0-9A-Za-z])/y
 const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/y
-const CODE = /(?:`(?<code>[^`].*?)`)/y
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
 // NOTE: links and reference links are parsed with the scanners, not regex
 
@@ -299,7 +298,7 @@ const paragraphRule: BlockRule<any> = {
         continue
       }
 
-      lines.push(ctx.opts.inline ? line : line.trimStart())
+      lines.push(line)
       i++
     }
 
@@ -378,15 +377,86 @@ const emRule: InlineRule<'em'> = {
   },
 }
 
-const codeRule: InlineRule<'code'> = {
-  name: 'code',
-  regex: CODE,
-  handler(group) {
-    return {
-      type: 'code',
-      code: group.code,
+function normalizeCodeSpan(code: string, ticks: number): string {
+  // Line endings are converted to spaces
+  code = code.replaceAll('\n', ' ')
+
+  // Collapse exactly one surrounding space, but only regular spaces and only
+  // when there is a non-space character inside
+  if (code.startsWith(' ') && code.endsWith(' ') && /[^ ]/.test(code)) {
+    code = code.slice(1, -1)
+  }
+
+  // Multi-backtick spans preserve shorter backtick runs as literal code
+  if (ticks > 1 && !code.includes('`')) {
+    const wrapper = '`'.repeat(ticks - 1)
+    code = wrapper + code + wrapper
+  }
+
+  return code
+}
+
+function readCodeSpan(
+  text: string,
+  start: number
+): { end: number; code: string } | undefined {
+  if (text[start] !== '`') return
+
+  let openEnd = start
+  while (text[openEnd] === '`') openEnd++
+
+  const ticks = openEnd - start
+  let i = openEnd
+
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i++
+      continue
     }
-  },
+
+    let closeEnd = i
+    while (text[closeEnd] === '`') closeEnd++
+
+    if (closeEnd - i === ticks) {
+      return {
+        end: closeEnd,
+        code: normalizeCodeSpan(text.slice(openEnd, i), ticks),
+      }
+    }
+
+    i = closeEnd
+  }
+
+  return undefined
+}
+
+function trimInlineSegment(text: string): string {
+  let out = ''
+  let cursor = 0
+  let lineStart = true
+
+  while (cursor < text.length) {
+    if (lineStart) {
+      while (text[cursor] === ' ' || text[cursor] === '\t') cursor++
+    }
+
+    const code = text[cursor] === '`' ? readCodeSpan(text, cursor) : undefined
+    if (code) {
+      out += text.slice(cursor, code.end)
+      cursor = code.end
+      lineStart = false
+      continue
+    }
+
+    const char = text[cursor]
+    if (char === undefined) break
+
+    out += char
+    cursor++
+    lineStart = char === '\n'
+  }
+
+  return out
 }
 
 const strikeRule: InlineRule<'strike'> = {
@@ -404,7 +474,6 @@ const INLINE_RULES: InlineRule<any>[] = [
   imgRule,
   strongRule,
   emRule,
-  codeRule,
   strikeRule,
 ]
 
@@ -629,7 +698,9 @@ function parseInlineLink(
   const link = readBalanced(text, start, '(', ')')
   if (!link) return
 
-  // Example input strings: `</foo> "foo"` or `</foo> 'foo'` or `</foo> (foo)`
+  if (/[\r\n]/.test(link.value)) return
+
+  // Examples strings: `</foo> "foo"` or `</foo> 'foo'` or `</foo> (foo)`
   const values = link.value.trimEnd()
   // Split the value on space or tab followed by " ' (
   const [rawHref, title] = values
@@ -791,44 +862,52 @@ function tokenizeInlineWithBreaks(
   preserveSoftBreaks = false
 ): Token[] {
   const result: Token[] = []
+  let segment = ''
   let seen = false
   let pendingBreaks = 0
+
+  function flush() {
+    if (segment === '') return
+    const text = preserveSoftBreaks ? trimInlineSegment(segment) : segment
+    result.push(...tokenizeInline(text, refs))
+    segment = ''
+    seen = true
+  }
 
   for (const line of lines) {
     if (line.trim() === '') continue
 
     // Delay placeholder breaks until real content follows
     if (line === BREAK) {
-      if (seen) pendingBreaks++
+      if (seen || segment !== '') pendingBreaks++
       continue
     }
 
-    let hadBreaks = false
-    while (pendingBreaks > 0) {
-      result.push({ type: 'break' })
-      pendingBreaks--
-      hadBreaks = true
-    }
-
-    // Preserve soft line breaks only in block mode. Inline mode should keep
-    // the previous behavior where consecutive lines are concatenated unless
-    // there is an explicit hard break marker.
-    if (preserveSoftBreaks && seen && !hadBreaks) {
-      result.push(createTextToken('\n'))
-    }
-
-    // Hard line breaks, a double-space or a backslash, trim them out
-    // from the line though
+    // Hard line breaks, a double-space or a backslash, trim them out from the
+    // line though
     const hasHardBreak = HARD_BREAK.test(line)
     const cleanLine = hasHardBreak ? line.replace(HARD_BREAK, '').trim() : line
 
-    result.push(...tokenizeInline(cleanLine, refs))
-    seen = true
+    if (pendingBreaks > 0) {
+      flush()
+      while (pendingBreaks > 0) {
+        result.push({ type: 'break' })
+        pendingBreaks--
+      }
+    } else if (preserveSoftBreaks && (seen || segment !== '')) {
+      segment += '\n'
+    }
+
+    segment += cleanLine
 
     // Delay hard breaks too so trailing artifacts are dropped in one place
-    if (hasHardBreak) pendingBreaks++
+    if (hasHardBreak) {
+      seen = true
+      pendingBreaks++
+    }
   }
 
+  flush()
   return result
 }
 
@@ -882,6 +961,23 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         cursor = html.end
         continue
       }
+    }
+
+    // Handle code spans
+    if (text[cursor] === '`') {
+      const code = readCodeSpan(text, cursor)
+      if (code) {
+        tokens.push({ type: 'code', code: code.code })
+        cursor = code.end
+        continue
+      }
+
+      let end = cursor
+      while (text[end] === '`') end++
+
+      tokens.push(createTextToken(text.slice(cursor, end)))
+      cursor = end
+      continue
     }
 
     // Handle links

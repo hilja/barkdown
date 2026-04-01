@@ -396,14 +396,61 @@ describe('barkdown', () => {
   })
 
   /**
-   * Code
+   * Code spans
    */
-  it('inline code', () => {
-    expect(b('Code `var a = 1`', o)).toBe('Code <code>var a = 1</code>')
+  describe('code spans', () => {
+    it('single backticks', () => {
+      expect(b('Some `code`')).toBe('<p>Some <code>code</code></p>')
+    })
+    it('opened and closed by equal amount of backticks', () => {
+      expect(b('``code``')).toBe('<p><code>`code`</code></p>')
+      expect(b('```code```')).toBe('<p><code>``code``</code></p>')
+      expect(b('``foo ` bar``')).toBe('<p><code>foo ` bar</code></p>')
+      expect(b('` a`')).toBe('<p><code> a</code></p>')
+      // Renders literal backticks because not closed properly
+      expect(b('```foo``')).toBe('<p>```foo``</p>')
+      expect(b('`foo')).toBe('<p>`foo</p>')
+      expect(b('` `` `')).toBe('<p><code>``</code></p>')
+      expect(b('`  ``  `')).toBe('<p><code> `` </code></p>')
+    })
+    it.todo('previous opening should be ignored if new open/close pair found', () => {
+      expect(b('`foo``bar``')).toBe('<p>`foo<code>bar</code></p>')
+    })
+    it.todo('no hard breaks', () => {
+      expect(b('``\nfoo\nbar  \nbaz\n``')).toBe(
+        '<p><code>foo bar   baz</code></p>'
+      )
+    })
+    it('keeps unicode spaces and tabs', () => {
+      const U20 = String.fromCharCode(20)
+      const U9 = String.fromCharCode(9)
+      expect(b(`\`${U20}b${U20}\``)).toBe(`<p><code>${U20}b${U20}</code></p>`)
+      expect(b(`\`${U9}b${U9}\``)).toBe(`<p><code>${U9}b${U9}</code></p>`)
+    })
+    it('line endings are converted to spaces', () => {
+      expect(b('`foo\nbar\nbaz`')).toBe('<p><code>foo bar baz</code></p>')
+      // But spaces after line endings are kept
+      expect(b('`foo\nbar\n   baz`')).toBe('<p><code>foo bar    baz</code></p>')
+    })
+    it('interior spaces are not collapsed', () => {
+      expect(b('`foo    baz`')).toBe('<p><code>foo    baz</code></p>')
+    })
+    it('surrounding spaces are collapsed', () => {
+      // Only spaces, not unicode whitespace
+      expect(b('` foo bar `')).toBe('<p><code>foo bar</code></p>')
+    })
+    it('surrounding spaces collapsed only if equal on both sides', () => {
+      expect(b('` foo bar`')).toBe('<p><code> foo bar</code></p>')
+      expect(b('`  foo bar`')).toBe('<p><code>  foo bar</code></p>')
+    })
+    it('inline code is escaped', () => {
+      expect(b('a `<">` b')).toBe('<p>a <code>&lt;&quot;&gt;</code> b</p>')
+    })
   })
-  it('escapes inline code', () => {
-    expect(b('a `<">` b', o)).toBe('a <code>&lt;&quot;&gt;</code> b')
-  })
+
+  /**
+   * Code blocks
+   */
   it('code block with backticks', () => {
     expect(b('```\nfunction code() {\n\treturn "Foo";\n}\n```')).toBe(
       '<pre class="code"><code>function code() {\n\treturn &quot;Foo&quot;;\n}</code></pre>'
