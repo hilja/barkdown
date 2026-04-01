@@ -222,12 +222,16 @@ describe('barkdown', () => {
     expect(b('[link](/foo "  foo   ")')).toBe(expected)
     expect(b('[link](/foo  "foo")')).toBe(expected)
     expect(b('[link](/foo   "foo"  )')).toBe(expected)
-    expect(b('[link](/foo\\t"foo")')).toBe(expected)
-    expect(b('[link](/foo\\t\\t"foo")')).toBe(expected)
     expect(b("[link](/foo 'foo')")).toBe(expected)
     expect(b("[link](/foo  'foo'  )")).toBe(expected)
     expect(b('[link](/foo (foo))')).toBe(expected)
     expect(b('[link](/foo  (foo)  )')).toBe(expected)
+  })
+  it('links with tab-separated titles', () => {
+    const expected = '<p><a href="/foo" title="foo">link</a></p>'
+    const tab = String.fromCharCode(9)
+    expect(b(`[link](/foo${tab}"foo")`)).toBe(expected)
+    expect(b(`[link](/foo${tab}${tab}"foo")`)).toBe(expected)
   })
   it('links with spaces should not render', () => {
     expect(b('[link](/foo bar)')).toBe('<p>[link](/foo bar)</p>')
@@ -340,6 +344,18 @@ describe('barkdown', () => {
   - Two
 `
     expect(b(list)).toBe('<ul><li>One<ul><li>Two</li></ul></li></ul>')
+  })
+  it('dedents nested lists to the correct parent', () => {
+    const list = `
+- One
+  - Two
+    - Three
+  - Four
+- Five
+`
+    expect(b(list)).toBe(
+      '<ul><li>One<ul><li>Two<ul><li>Three</li></ul></li><li>Four</li></ul></li><li>Five</li></ul>'
+    )
   })
   it('ordered lists', () => {
     expect(b('1. Ordered\n2. Lists\n4. Numbers are ignored')).toBe(

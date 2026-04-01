@@ -112,8 +112,10 @@ const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
+const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
 const CODE_BLOCK =
   /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n\k<fence>/
+const INDENT = /^(?: {4}|\t)/
 const INDENTED_CODE = /^(?<code>(?:(?: {4}|\t).*(?:\n|$))+)/
 
 // Inline
@@ -131,13 +133,63 @@ const OL_BULLET = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 
+function createMatch<K extends keyof GroupMap>(
+  value: string,
+  groups: GroupMap[K]
+): RegExpExecArray {
+  return Object.assign([value], {
+    index: 0,
+    input: value,
+    groups,
+  }) as unknown as RegExpExecArray
+}
+
+function scanFencedCodeBlock(
+  lines: string[],
+  start: number
+): RegExpExecArray | null {
+  const first = lines[start] ?? ''
+  const open = FENCE.exec(first)
+  if (!open?.groups) return null
+
+  const { fence, lang } = open.groups
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i] !== fence) continue
+
+    const code = lines.slice(start + 1, i).join('\n')
+    const full = lines.slice(start, i + 1).join('\n')
+    return createMatch(full, { code, lang })
+  }
+
+  return null
+}
+
+function scanIndentedCodeBlock(
+  lines: string[],
+  start: number
+): RegExpExecArray | null {
+  const block: string[] = []
+
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    if (!INDENT.test(line)) break
+    block.push(line)
+  }
+
+  if (block.length === 0) return null
+
+  const code = block
+    .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
+    .join('\n')
+
+  return createMatch(block.join('\n'), { code })
+}
+
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
   regex: CODE_BLOCK,
   match(ctx) {
-    const remaining = ctx.lines.slice(ctx.index).join('\n')
-    const match = this.regex.exec(remaining)
-    return match?.index === 0 ? match : null
+    return scanFencedCodeBlock(ctx.lines, ctx.index)
   },
   handler(group, _ctx, match) {
     return {
@@ -155,20 +207,13 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
   name: 'indented_code',
   regex: INDENTED_CODE,
   match(ctx) {
-    const remaining = ctx.lines.slice(ctx.index).join('\n')
-    const match = this.regex.exec(remaining)
-    return match?.index === 0 ? match : null
+    return scanIndentedCodeBlock(ctx.lines, ctx.index)
   },
   handler(group, _ctx, match) {
     return {
       token: {
         type: 'code_block',
-        // Slice out the white space, but only the indent amount
-        value: group.code
-          .split('\n')
-          .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
-          .join('\n')
-          .replace(/\n$/, ''),
+        value: group.code,
       },
       linesConsumed: match[0].split('\n').length,
     }
@@ -582,7 +627,7 @@ function parseInlineLink(
   const values = link.value.trimEnd()
   // Split the value on space or tab followed by " ' (
   const [rawHref, title] = values
-    .split(/(?: |\\t)+["(']/)
+    .split(/(?: |\t)+["(']/)
     .map((value, i) => {
       // Remove the remaining wrappers
       const unwrapped = i === 1 ? value.replace(/[")']$/, '') : value
@@ -922,14 +967,14 @@ function parseList(
       type: 'list_item',
       children: tokenizeInline(group.text, refs),
     }
-    const lastStack = stack.at(-1)!
-
     // Find correct nesting level
-    while (stack.length > 1 && indent < lastStack.indent) {
+    while (stack.length > 1 && indent < stack.at(-1)!.indent) {
       stack.pop()
     }
 
-    if (indent > lastStack.indent) {
+    const parentStack = stack.at(-1)!
+
+    if (indent > parentStack.indent) {
       // Create nested list
       const newList: ListToken = {
         type: 'list',
@@ -937,7 +982,7 @@ function parseList(
         items: [],
       }
 
-      const parentItem = lastStack.list.items.at(-1)
+      const parentItem = parentStack.list.items.at(-1)
       if (parentItem) {
         parentItem.children.push(newList)
         stack.push({ indent, list: newList })
