@@ -119,13 +119,13 @@ const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
 const INDENT = /^(?: {4}|\t)/
 
-// Inline
-const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/g
-const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>.+?)\1(?![0-9A-Za-z])/g
+// Inline (y = sticky regex)
+const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/y
+const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>.+?)\1(?![0-9A-Za-z])/y
 const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
-const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/g
-const CODE = /(?:`(?<code>[^`].*?)`)/g
-const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
+const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/y
+const CODE = /(?:`(?<code>[^`].*?)`)/y
+const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
 // NOTE: links and reference links are parsed with the scanners, not regex
 
 // Utils
@@ -627,13 +627,13 @@ function parseInlineLink(
   const link = readBalanced(text, start, '(', ')')
   if (!link) return
 
-  // Examples strings: `</foo> "foo"` or `</foo> 'foo'` or `</foo> (foo)`
+  // Example input strings: `</foo> "foo"` or `</foo> 'foo'` or `</foo> (foo)`
   const values = link.value.trimEnd()
   // Split the value on space or tab followed by " ' (
   const [rawHref, title] = values
     .split(/(?: |\t)+["(']/)
     .map((value, i) => {
-      // Remove the remaining wrappers
+      // Remove the remaining wrappers " ' )
       const unwrapped = i === 1 ? value.replace(/[")']$/, '') : value
       // Only keep two
       return i > 1 ? undefined : unwrapped.trim()
@@ -919,13 +919,13 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 
     // Parse rest of the rules with regex
     for (const rule of INLINE_RULES) {
-      // Clone or it blows up
-      const regex = new RegExp(rule.regex.source, rule.regex.flags)
-      regex.lastIndex = cursor
-      const match = regex.exec(text)
-      if (!match || match.index !== cursor) continue
+      // Important! Set the lastIndex to cursor before calling exec. Because
+      // of sticky regex (y), if using global (g) we'd have to clone
+      rule.regex.lastIndex = cursor
+      const match = rule.regex.exec(text)
+      if (!match) continue
 
-      const nextCursor = regex.lastIndex
+      const nextCursor = rule.regex.lastIndex
       // Must advance or risk an infinite loop
       if (nextCursor <= cursor) {
         throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
