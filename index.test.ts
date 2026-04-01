@@ -476,7 +476,7 @@ describe('barkdown', () => {
       expect(b('`foo\\`bar`')).toBe('<p><code>foo\\</code>bar`</p>')
     })
     it.todo('Code spans have higher precedence than any other inline constructs', () => {
-      // expect(b('*foo`*`')).toBe('<p>*foo<code>*</code></p>')
+      expect(b('*foo`*`')).toBe('<p>*foo<code>*</code></p>')
       expect(b('[not a `link](/foo`)')).toBe(
         '<p>[not a <code>link](/foo</code>)</p>'
       )
@@ -664,17 +664,25 @@ hello
    * Markdown in HTML
    */
   describe('html', () => {
-    it('should not parse markdown inside html tags', () => {
+    it('no markdown inside html tags', () => {
       expect(b('<html>foo **bar**</html>')).toBe(
         '<p><html>foo **bar**</html></p>'
       )
     })
-    it('should not parse markdown inside html tags with attributes', () => {
+    it('no markdown inside html attributes', () => {
+      expect(b('<html class="**bold**">foo</html>')).toBe(
+        '<p><html class="**bold**">foo</html></p>'
+      )
+      expect(b('<html class="`code`">foo</html>')).toBe(
+        '<p><html class="`code`">foo</html></p>'
+      )
+    })
+    it('no markdown inside html tags with attributes', () => {
       expect(b('<div class="note" data-id="123">foo **bar** _baz_</div>')).toBe(
         '<p><div class="note" data-id="123">foo **bar** _baz_</div></p>'
       )
     })
-    it('should not parse markdown inside custom html tags', () => {
+    it('no markdown inside custom html tags', () => {
       expect(b('<x-widget foo="bar">foo **bar** [baz](#qux)</x-widget>')).toBe(
         '<p><x-widget foo="bar">foo **bar** [baz](#qux)</x-widget></p>'
       )
