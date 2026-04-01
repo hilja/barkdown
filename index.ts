@@ -127,7 +127,7 @@ const STRIKE = /(?:~~(?<text>[^~].*?)~~)/g
 
 // Utils
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
-const BULLET = /\d+\./
+const OL_BULLET = /\d+\./
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 
@@ -906,7 +906,7 @@ function parseList(
 ): [ListToken, number] {
   const root: ListToken = {
     type: 'list',
-    ordered: BULLET.test(lines[start] ?? ''),
+    ordered: OL_BULLET.test(lines[start] ?? ''),
     items: [],
   }
   const stack: Stack[] = [{ indent: 0, list: root }]
@@ -933,7 +933,7 @@ function parseList(
       // Create nested list
       const newList: ListToken = {
         type: 'list',
-        ordered: BULLET.test(group.marker),
+        ordered: OL_BULLET.test(group.marker),
         items: [],
       }
 
