@@ -113,10 +113,7 @@ const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
 const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
-const CODE_BLOCK =
-  /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?\n(?<code>[\s\S]*?)\n\k<fence>/
 const INDENT = /^(?: {4}|\t)/
-const INDENTED_CODE = /^(?<code>(?:(?: {4}|\t).*(?:\n|$))+)/
 
 // Inline
 const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/g
@@ -187,7 +184,7 @@ function scanIndentedCodeBlock(
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
-  regex: CODE_BLOCK,
+  regex: FENCE,
   match(ctx) {
     return scanFencedCodeBlock(ctx.lines, ctx.index)
   },
@@ -205,7 +202,7 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
 
 const indentedCodeRule: BlockRule<'indentedCode'> = {
   name: 'indented_code',
-  regex: INDENTED_CODE,
+  regex: INDENT,
   match(ctx) {
     return scanIndentedCodeBlock(ctx.lines, ctx.index)
   },
@@ -376,17 +373,21 @@ const BLOCK_RULES: BlockRule<any>[] = [
   setexRule,
   paragraphRule, // fallback last
 ]
-// Last one removed
+// Blockquotes reuse block parsing, but inline-only fallback is handled
+// separately
 const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
 
-const htmlRule = {
-  name: 'html',
-  match(text: string, start: number) {
-    return readHtmlElement(text, start)
-  },
-  handler(match: BalancedResult) {
-    return createTextToken(match.value)
-  },
+function readHtmlToken(
+  text: string,
+  start: number
+): { end: number; token: TextToken } | undefined {
+  const match = readHtmlElement(text, start)
+  if (!match) return
+
+  return {
+    end: match.end,
+    token: createTextToken(match.value),
+  }
 }
 
 const imgRule: InlineRule<'img'> = {
@@ -870,9 +871,9 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 
     // Handle HTML
     if (text[cursor] === '<') {
-      const html = htmlRule.match(text, cursor)
+      const html = readHtmlToken(text, cursor)
       if (html) {
-        tokens.push(htmlRule.handler(html))
+        tokens.push(html.token)
         cursor = html.end
         continue
       }
@@ -1051,7 +1052,7 @@ function renderToken(token: Token, opts: Opts): string {
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
       return `<${tag}>${token.items
-        .map(item => `<li>${render(item.children, opts)}</li>`)
+        .map(item => renderToken(item, opts))
         .join('')}</${tag}>`
     default:
       return ''
