@@ -11,7 +11,7 @@ const sections = [
   'Entity and numeric character references',
   'Precedence',
   'Thematic breaks',
-  'ATX headings',
+  'ATX headings', // Done
   'Setext headings',
   'Indented code blocks',
   'Fenced code blocks',
@@ -21,7 +21,7 @@ const sections = [
   'Blank lines',
   'Block quotes',
   'List items',
-  'Lists',
+  'Lists', // Done
   'Inlines',
   'Code spans',
   'Emphasis and strong emphasis',
@@ -34,16 +34,18 @@ const sections = [
   'Textual content',
 ]
 
-const indentedCodeBlocks = testCases.filter(
-  x => x.section === 'Indented code blocks'
-)
+const activeSections = ['Lists', 'ATX headings', 'Thematic breaks']
 
-const activeTests = [
-  301, 302, 303, 304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316,
-  317, 318, 319, 320, 321, 322, 323,
-]
+// const indentedCodeBlocks = testCases.filter(
+//   x => x.section === 'Indented code blocks'
+// )
+
+// const listTests = [
+//   301, 302, 303, 304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316,
+//   317, 318, 319, 320, 321, 322, 323,
+// ]
 const lists = testCases.filter(
-  x => x.section === 'Tabs' /*&& activeTests.includes(x.example)*/
+  x => activeSections.includes(x.section) /*&& activeTests.includes(x.example)*/
 )
 
 it.each(lists)(
@@ -52,10 +54,10 @@ it.each(lists)(
     const actual = barkdown(markdown)
 
     // Debug helpers, JSON.stringify shows new lines and tabs
-    console.log(markdown)
-    console.log(JSON.stringify(markdown))
-    console.log('actual  :', JSON.stringify(actual))
-    console.log('expected:', JSON.stringify(html))
+    // console.log(markdown)
+    // console.log(JSON.stringify(markdown))
+    // console.log('actual  :', JSON.stringify(actual))
+    // console.log('expected:', JSON.stringify(html))
 
     expect(actual).toBe(html)
   }

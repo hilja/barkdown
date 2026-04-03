@@ -124,7 +124,7 @@ const BREAK = '__BREAK__'
 // Blocks
 const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
 const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
-const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
+const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}|_(?: *_){2,}) *$/
 const BLOCKQUOTE = /^>\s?(?<text>.*)$/
 const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
 const INDENT = /^(?<indent> {4}| {0,3}\t)/
@@ -138,7 +138,7 @@ const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 
 // Inline (y = sticky regex)
 const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/y
-const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>.+?)\1(?![0-9A-Za-z])/y
+const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>\S+?)\1(?![0-9A-Za-z])/y
 const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/y
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
@@ -471,7 +471,12 @@ const strongRule: InlineRule<'strong'> = {
 const emRule: InlineRule<'em'> = {
   name: 'em',
   regex: EM,
-  handler(group, ctx) {
+  handler(group, ctx, match) {
+    // Thematic breaks should be handled with a text token
+    if (/^(\*{3}|_{3})$/.test(match[0])) {
+      return createTextToken(match[0])
+    }
+
     return {
       type: 'em',
       children: tokenizeInline(group.text, ctx.refs),
@@ -1335,6 +1340,8 @@ function parseList(
   let prev = ''
 
   while (i < lines.length) {
+    if (HR.test(lines[i] ?? '')) break
+
     if ((lines[i] ?? '').trim() === '') {
       const next = findNextNonBlankLine(lines, i + 1)
       const nextGroup = next >= 0 ? getListItem(regex, lines[next] ?? '') : null
