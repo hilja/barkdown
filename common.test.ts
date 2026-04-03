@@ -10,7 +10,7 @@ const sections = [
   'Backslash escapes',
   'Entity and numeric character references',
   'Precedence',
-  'Thematic breaks',
+  'Thematic breaks', // Done
   'ATX headings', // Done
   'Setext headings',
   'Indented code blocks',
@@ -34,7 +34,13 @@ const sections = [
   'Textual content',
 ]
 
-const activeSections = ['Lists', 'ATX headings', 'Thematic breaks']
+const activeSections = [
+  'Lists',
+  'ATX headings',
+  'Thematic breaks',
+  // 'Setext headings',
+  'Paragraphs',
+]
 
 // const indentedCodeBlocks = testCases.filter(
 //   x => x.section === 'Indented code blocks'

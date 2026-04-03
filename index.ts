@@ -110,7 +110,7 @@ type GroupMap = {
   em: { text: string }
   hr: { marker: string }
   img: { alt: string; src: string }
-  indentedCode: { code: string; indent: string }
+  indentedCode: { code: string; indent?: string; linesConsumed: number }
   listItem: { indent: string; marker: string; padding?: string; text: string }
   ref: { id: string; href: string }
   setex: { text: string; underline: string }
@@ -195,13 +195,14 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
   match({ lines, index: start }) {
     let code = ''
     let open = false
+    let linesConsumed = 0
 
     for (let i = start; i < lines.length; i++) {
       let line = lines[i] ?? ''
       const groups = getGroups<'indentedCode'>(this.regex.exec(line))
       if (!groups) break
 
-      if (groups.indent.length > 0) open = true
+      if ((groups.indent?.length ?? 0) > 0) open = true
 
       if (open) {
         // Last line can have a line-ending which is not indented and it needs
@@ -216,11 +217,12 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
       // Same as join('\n')
       const last = lines.length === i + 1
       code += line + (last ? '' : '\n')
+      linesConsumed++
     }
 
     if (code.length === 0 || code === '\n') return null
 
-    return createMatch(code, { code })
+    return createMatch(code, { code, linesConsumed })
   },
   handler(group, _ctx, _match) {
     return {
@@ -229,8 +231,7 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
         value: group.code,
         indent: true,
       },
-      // TODO: should be same as `match[0].split('\n').length`?
-      linesConsumed: _ctx.lines.length,
+      linesConsumed: group.linesConsumed,
     }
   },
 }
@@ -1423,7 +1424,7 @@ function renderToken(token: Token, opts: Opts): string {
     case 'hr':
       return '<hr />\n'
     case 'break':
-      return '<br />'
+      return '<br />\n'
     case 'inline_root':
       return render(token.children, opts)
     case 'strong':
