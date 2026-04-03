@@ -5,10 +5,46 @@ import { barkdown } from './index.js'
 
 const { testCases } = commonmarkTestSuite.latest
 
-// const indentedCodeBlocks = testCases.filter(
-//   x => x.section === 'Indented code blocks'
-// )
-const lists = testCases.filter(x => x.section === 'Lists' && x.example === 306)
+const sections = [
+  'Tabs',
+  'Backslash escapes',
+  'Entity and numeric character references',
+  'Precedence',
+  'Thematic breaks',
+  'ATX headings',
+  'Setext headings',
+  'Indented code blocks',
+  'Fenced code blocks',
+  'HTML blocks',
+  'Link reference definitions',
+  'Paragraphs',
+  'Blank lines',
+  'Block quotes',
+  'List items',
+  'Lists',
+  'Inlines',
+  'Code spans',
+  'Emphasis and strong emphasis',
+  'Links',
+  'Images',
+  'Autolinks',
+  'Raw HTML',
+  'Hard line breaks',
+  'Soft line breaks',
+  'Textual content',
+]
+
+const indentedCodeBlocks = testCases.filter(
+  x => x.section === 'Indented code blocks'
+)
+
+const activeTests = [
+  301, 302, 303, 304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316,
+  317, 318, 319, 320, 321, 322, 323,
+]
+const lists = testCases.filter(
+  x => x.section === 'Tabs' /*&& activeTests.includes(x.example)*/
+)
 
 it.each(lists)(
   '$section $example: $markdown',
