@@ -18,7 +18,7 @@ type EmToken = { type: 'em'; children: Token[] }
 type HeadingToken = { type: 'heading'; level: number; children: Token[] }
 type HrToken = { type: 'hr' }
 type HtmlToken = { type: 'html'; value: string }
-type ImgToken = { type: 'img'; alt: string; src: string }
+type ImgToken = { type: 'img'; alt: string; src: string; title?: string }
 type InlineRootToken = { type: 'inline_root'; children: Token[] }
 type LinkToken = {
   type: 'link'
@@ -518,6 +518,19 @@ const imgRule: InlineRule<'img'> = {
   },
 }
 
+const strikeRule: InlineRule<'strike'> = {
+  name: 'strike',
+  regex: STRIKE,
+  handler(group, ctx) {
+    return {
+      type: 'strike',
+      children: tokenizeInline(group.text, ctx.refs),
+    }
+  },
+}
+
+const INLINE_RULES: InlineRule<any>[] = [imgRule, strikeRule]
+
 type DelimiterRun = {
   char: '*' | '_'
   token: TextToken
@@ -806,19 +819,6 @@ function endsInsideCodeSpan(text: string): boolean {
   return false
 }
 
-const strikeRule: InlineRule<'strike'> = {
-  name: 'strike',
-  regex: STRIKE,
-  handler(group, ctx) {
-    return {
-      type: 'strike',
-      children: tokenizeInline(group.text, ctx.refs),
-    }
-  },
-}
-
-const INLINE_RULES: InlineRule<any>[] = [imgRule, strikeRule]
-
 function createMatch<K extends keyof GroupMap>(
   value: string,
   groups: GroupMap[K]
@@ -1015,7 +1015,7 @@ type MdUrl = { href: string; title?: string }
  */
 function parseMdUrl(values: string): MdUrl | undefined {
   // Split the value on space or tab followed by " ' (
-  const [rawHref, title] = values
+  const [rawHref, rawTitle] = values
     .split(/(?: |\t)+["(']/)
     .map((value, i) => {
       // Remove the remaining wrappers " ' )
@@ -1029,6 +1029,7 @@ function parseMdUrl(values: string): MdUrl | undefined {
   if (rawHref?.includes(' ') && !/[<>]/.test(rawHref)) return
   // Replace pointy brackets
   const href = rawHref?.replace(/^<|>$/g, '')
+  const title = rawTitle ? rawTitle.replaceAll(/\*/g, '') : rawTitle
 
   return {
     href: unescapeMdEscapes(href ?? values),
@@ -1731,7 +1732,8 @@ function renderToken(token: Token, opts: Opts): string {
       const target = opts.targetBlank ? ' target="_blank" rel="noreferrer"' : ''
       return `<a href="${href}"${title}${target}>${render(token.children, opts)}</a>`
     case 'img':
-      return `<img src="${esc(token.src)}" alt="${esc(token.alt)}" />`
+      const titleAttr = token.title ? ` title="${token.title}"` : ''
+      return `<img src="${esc(token.src)}" alt="${esc(token.alt)}"${titleAttr} />`
     case 'list_item':
       return renderListItem(token, opts)
     case 'blockquote':
