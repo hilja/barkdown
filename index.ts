@@ -7,7 +7,12 @@ type Token =
 
 type BlockquoteToken = { type: 'blockquote'; children: Token[] }
 type BreakToken = { type: 'break' }
-type CodeBlockToken = { type: 'code_block'; lang?: string; value: string }
+type CodeBlockToken = {
+  type: 'code_block'
+  lang?: string
+  value: string
+  indent: boolean
+}
 type CodeToken = { type: 'code'; code: string }
 type EmToken = { type: 'em'; children: Token[] }
 type HeadingToken = { type: 'heading'; level: number; children: Token[] }
@@ -21,7 +26,12 @@ type LinkToken = {
   children: Token[]
 }
 type ListItemToken = { type: 'list_item'; children: Token[] }
-type ListToken = { type: 'list'; ordered: boolean; items: ListItemToken[] }
+type ListToken = {
+  type: 'list'
+  ordered: boolean
+  start?: number
+  items: ListItemToken[]
+}
 type ParagraphToken = { type: 'paragraph'; children: Token[] }
 type StrikeToken = { type: 'strike'; children: Token[] }
 type StrongToken = { type: 'strong'; children: Token[] }
@@ -99,7 +109,7 @@ type GroupMap = {
   em: { text: string }
   hr: { marker: string }
   img: { alt: string; src: string }
-  indentedCode: { code: string }
+  indentedCode: { code: string; indent: string }
   listItem: { indent: string; marker: string; text: string }
   ref: { id: string; href: string }
   setex: { text: string; underline: string }
@@ -114,10 +124,15 @@ const BREAK = '__BREAK__'
 const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
 const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}) *$/
-const LIST = /^(?<indent>\s*)(?<marker>[-*+]|[0-9]+\.) +(?<text>.*)$/
 const BLOCKQUOTE = /^>\s+(?<text>.*)$/
 const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
-const INDENT = /^(?: {4}|\t)/
+const INDENT = /^(?<indent> {4}| {0,3}\t)/
+/**
+ * Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
+ * with hard-wrapped numerals, we allow only lists starting with 1 to interrupt
+ * paragraphs"
+ */
+const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 
 // Inline (y = sticky regex)
 const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/y
@@ -129,15 +144,32 @@ const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
 
 // Utils
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
-const ORDERED_LIST_MARKER = /\d+\./
+const ORDERED_LIST_MARKER = /[0-9]+[.)]/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
+
+function createListReg(reg: RegExp) {
+  return new RegExp(`^(?<indent>\\s*)(?<marker>${reg.source}) +(?<text>.*)$`)
+}
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
   regex: FENCE,
-  match(ctx) {
-    return scanFencedCodeBlock(ctx.lines, ctx.index)
+  match({ lines, index: start }) {
+    const first = lines[start] ?? ''
+    const open = FENCE.exec(first)
+    if (!open?.groups) return null
+
+    const { fence, lang } = open.groups
+    for (let i = start + 1; i < lines.length; i++) {
+      if (lines[i] !== fence) continue
+
+      const code = lines.slice(start + 1, i).join('\n')
+      const full = lines.slice(start, i + 1).join('\n')
+      return createMatch(full, { code, lang })
+    }
+
+    return null
   },
   handler(group, _ctx, match) {
     return {
@@ -145,6 +177,7 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
         type: 'code_block',
         lang: group.lang,
         value: group.code,
+        indent: false,
       },
       linesConsumed: match[0].split('\n').length,
     }
@@ -154,16 +187,45 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
 const indentedCodeRule: BlockRule<'indentedCode'> = {
   name: 'indented_code',
   regex: INDENT,
-  match(ctx) {
-    return scanIndentedCodeBlock(ctx.lines, ctx.index)
+  match({ lines, index: start }) {
+    let code = ''
+    let open = false
+
+    for (let i = start; i < lines.length; i++) {
+      let line = lines[i] ?? ''
+      const groups = getGroups<'indentedCode'>(this.regex.exec(line))
+      if (!groups) break
+
+      if (groups.indent.length > 0) open = true
+
+      if (open) {
+        // Last line can have a line-ending which is not indented and it needs
+        // to be included
+        if (line !== '' && !groups.indent) break
+      } else {
+        open = false
+        break
+      }
+      // Trim the indentation
+      line = groups.indent ? line.replace(groups.indent, '') : line
+      // Same as join('\n')
+      const last = lines.length === i + 1
+      code += line + (last ? '' : '\n')
+    }
+
+    if (code.length === 0 || code === '\n') return null
+
+    return createMatch(code, { code })
   },
-  handler(group, _ctx, match) {
+  handler(group, _ctx, _match) {
     return {
       token: {
         type: 'code_block',
         value: group.code,
+        indent: true,
       },
-      linesConsumed: match[0].split('\n').length,
+      // TODO: should be same as `match[0].split('\n').length`?
+      linesConsumed: _ctx.lines.length,
     }
   },
 }
@@ -254,19 +316,21 @@ const hrRule: BlockRule<'hr'> = {
   },
 }
 
-const listRule: BlockRule<'listItem'> = {
-  name: 'list',
-  regex: LIST,
-  match(ctx) {
-    return this.regex.exec(ctx.line)
-  },
-  handler(_groups, { lines, index, refs }) {
-    const [token, nextIndex] = parseList(lines, index, refs)
-    return {
-      token,
-      linesConsumed: nextIndex - index,
-    }
-  },
+function listFactory(regexPart: RegExp): BlockRule<'listItem'> {
+  return {
+    name: 'list',
+    regex: createListReg(regexPart),
+    match(ctx) {
+      return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
+    },
+    handler(_groups, { lines, index, refs }) {
+      const [token, nextIndex] = parseList(lines, index, refs, this.regex)
+      return {
+        token,
+        linesConsumed: nextIndex - index,
+      }
+    },
+  }
 }
 
 const paragraphRule: BlockRule<any> = {
@@ -282,9 +346,11 @@ const paragraphRule: BlockRule<any> = {
     while (i < ctx.lines.length) {
       const line = ctx.lines[i] ?? ''
 
+      // Interrupt paragraphs
       // - Ref links are parsed with the scanner
       // - Stop before <hr> so it can be parsed as its own block
-      if (REF_LINK.test(line) || HR.test(line)) break
+      // - `Foo\n- foo` should render a paragraph and a list
+      if (REF_LINK.test(line) || HR.test(line) || LIST_MARKER.test(line)) break
 
       // In block mode, blank lines end the current paragraph so the next
       // paragraph can be wrapped separately. In inline mode, keep collecting
@@ -321,7 +387,12 @@ const BLOCK_RULES: BlockRule<any>[] = [
   indentedCodeRule,
   atxRule,
   hrRule,
-  listRule, // before setex
+  // Individual list rules because mixed bullets start a new list
+  listFactory(/-/), // lists before setex
+  listFactory(/\*/),
+  listFactory(/\+/),
+  listFactory(/[0-9]+\./),
+  listFactory(/[0-9]+\)/),
   blockquoteRule, // before setex
   setexRule,
   paragraphRule, // fallback last
@@ -543,47 +614,6 @@ function createMatch<K extends keyof GroupMap>(
     input: value,
     groups,
   }) as unknown as RegExpExecArray
-}
-
-function scanFencedCodeBlock(
-  lines: string[],
-  start: number
-): RegExpExecArray | null {
-  const first = lines[start] ?? ''
-  const open = FENCE.exec(first)
-  if (!open?.groups) return null
-
-  const { fence, lang } = open.groups
-  for (let i = start + 1; i < lines.length; i++) {
-    if (lines[i] !== fence) continue
-
-    const code = lines.slice(start + 1, i).join('\n')
-    const full = lines.slice(start, i + 1).join('\n')
-    return createMatch(full, { code, lang })
-  }
-
-  return null
-}
-
-function scanIndentedCodeBlock(
-  lines: string[],
-  start: number
-): RegExpExecArray | null {
-  const block: string[] = []
-
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i] ?? ''
-    if (!INDENT.test(line)) break
-    block.push(line)
-  }
-
-  if (block.length === 0) return null
-
-  const code = block
-    .map(line => (line.startsWith('\t') ? line.slice(1) : line.slice(4)))
-    .join('\n')
-
-  return createMatch(block.join('\n'), { code })
 }
 
 function readEscape(text: string, start: number): BalancedResult | undefined {
@@ -1110,12 +1140,33 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
   return tokens
 }
 
+/**
+ * If an ordered list starts with a number which is not 1, the ol should have a
+ * start attribute `<ol start="3">`
+ */
+function getListStartPosition(regex: RegExp, prev: string, marker: string) {
+  const prevGroup = getGroups<'listItem'>(regex.exec(prev))
+  const listIndex = Number.parseInt(marker, 10)
+  const prevListIndex = prevGroup
+    ? Number.parseInt(prevGroup.marker, 10)
+    : undefined
+  // In a list like so:
+  // - 1. foo
+  // - 2. bar
+  // - 3) baz
+  // Baz should start a new list, check it from previousIndex
+  const hasStart = !prevListIndex && !Number.isNaN(listIndex) && listIndex > 1
+
+  return hasStart ? listIndex : undefined
+}
+
 type Stack = { indent: number; list: ListToken }
 
 function parseList(
   lines: string[],
   start: number,
-  refs: Refs
+  refs: Refs,
+  regex: RegExp
 ): [ListToken, number] {
   const root: ListToken = {
     type: 'list',
@@ -1126,24 +1177,31 @@ function parseList(
   let i = start
 
   while (i < lines.length) {
+    const prev = lines[i - 1] ?? ''
     const line = lines[i] ?? ''
-    const group = getGroups<'listItem'>(LIST.exec(line))
+
+    const match = regex.exec(line)
+    const group = getGroups<'listItem'>(match)
     if (!group) break
+
     const indent = group.indent.length
 
-    const item: ListItemToken = {
+    const listItem: ListItemToken = {
       type: 'list_item',
-      children: tokenizeInline(group.text, refs),
+      children: tokenizeBlocks(group.text.split('\n'), refs, {}),
     }
     // Find correct nesting level
     while (stack.length > 1 && indent < stack.at(-1)!.indent) {
       stack.pop()
     }
 
+    // Handle this: `<ol start="3">`
+    root.start = getListStartPosition(regex, prev, group.marker)
+
     const parentStack = stack.at(-1)!
 
+    // Handle nested list
     if (indent > parentStack.indent) {
-      // Create nested list
       const newList: ListToken = {
         type: 'list',
         ordered: ORDERED_LIST_MARKER.test(group.marker),
@@ -1157,7 +1215,7 @@ function parseList(
       }
     }
 
-    stack.at(-1)!.list.items.push(item)
+    stack.at(-1)!.list.items.push(listItem)
     i++
   }
 
@@ -1182,7 +1240,7 @@ function renderToken(token: Token, opts: Opts): string {
     case 'heading':
       return `<h${token.level}>${render(token.children, opts).trim()}</h${token.level}>`
     case 'paragraph':
-      return `<p>${render(token.children, opts).trim()}</p>`
+      return `\n<p>${render(token.children, opts).trim()}</p>\n`
     case 'hr':
       return '<hr />'
     case 'break':
@@ -1206,21 +1264,24 @@ function renderToken(token: Token, opts: Opts): string {
     case 'img':
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}" />`
     case 'list_item':
-      return `<li>${render(token.children, opts)}</li>`
+      return `<li>${render(token.children, opts)}</li>\n`
     case 'blockquote':
       return `<blockquote>${render(token.children, opts)}</blockquote>`
     case 'code':
       return `<code>${esc(token.code)}</code>`
     case 'code_block': {
-      const lang = token.lang ? ` ${token.lang}` : ''
+      const langClass = token.lang ? ` ${token.lang}` : ''
+      const lang = !token.indent ? ` class="code${langClass}"` : ''
       const codeClass = token.lang ? ` class="language-${token.lang}"` : ''
-      return `<pre class="code${lang}"><code${codeClass}>${esc(token.value)}</code></pre>`
+      // Codeblocks always end in new line
+      return `<pre${lang}><code${codeClass}>${esc(token.value)}</code></pre>\n`
     }
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
-      return `<${tag}>${token.items
+      const start = token.start ? ` start="${token.start}"` : ''
+      return `<${tag + start}>\n${token.items
         .map(item => renderToken(item, opts))
-        .join('')}</${tag}>`
+        .join('')}</${tag}>\n`
     default:
       return ''
   }
