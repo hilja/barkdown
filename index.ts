@@ -376,7 +376,8 @@ const paragraphRule: BlockRule<any> = {
         HTML_COMMENT.test(line) ||
         BLOCKQUOTE.test(line) ||
         FENCE.test(line) ||
-        LIST_MARKER.test(line)
+        LIST_MARKER.test(line) ||
+        ATX.test(line)
       ) {
         break
       }
@@ -1391,7 +1392,7 @@ function renderListItem(
       if (child.type === 'paragraph') {
         if (!tight) {
           const html = renderToken(child, opts)
-          return i > 0 ? html.slice(1) : html
+          return i === 0 ? `\n${html}` : html
         }
 
         const text = render(child.children, opts).trim()
@@ -1409,11 +1410,11 @@ function renderListItem(
 function renderToken(token: Token, opts: Opts): string {
   switch (token.type) {
     case 'heading':
-      return `<h${token.level}>${render(token.children, opts).trim()}</h${token.level}>`
+      return `<h${token.level}>${render(token.children, opts).trim()}</h${token.level}>\n`
     case 'paragraph':
-      return `\n<p>${render(token.children, opts).trim()}</p>\n`
+      return `<p>${render(token.children, opts).trim()}</p>\n`
     case 'hr':
-      return '<hr />'
+      return '<hr />\n'
     case 'break':
       return '<br />'
     case 'inline_root':
@@ -1437,7 +1438,7 @@ function renderToken(token: Token, opts: Opts): string {
     case 'list_item':
       return renderListItem(token, opts)
     case 'blockquote':
-      return `<blockquote>${render(token.children, opts)}</blockquote>\n`
+      return `<blockquote>\n${render(token.children, opts)}</blockquote>\n`
     case 'code':
       return `<code>${esc(token.code)}</code>`
     case 'code_block': {
