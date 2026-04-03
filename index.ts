@@ -158,6 +158,8 @@ const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 // Inline (y = sticky regex)
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
 const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
+const EMAIL_AUTO_LINK =
+  /^<(?<href>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
 
 // Utils
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
@@ -525,7 +527,8 @@ function readAutolink(
   text: string,
   start: number
 ): { end: number; token: LinkToken } | undefined {
-  const match = AUTO_LINK.exec(text.slice(start))
+  const slice = text.slice(start)
+  const match = AUTO_LINK.exec(slice) ?? EMAIL_AUTO_LINK.exec(slice)
   const href = match?.groups?.href
 
   return href
@@ -991,7 +994,7 @@ function createHtmlToken(value: string): HtmlToken {
 function createAutoLinkToken(href: string): LinkToken {
   return {
     type: 'link',
-    href,
+    href: href.includes('@') && !href.includes(':') ? `mailto:${href}` : href,
     children: [createTextToken(href)],
   }
 }
@@ -2308,7 +2311,7 @@ function renderToken(token: Token, opts: Opts): string {
       }
       const title = token.title ? ` title="${esc(token.title)}"` : ''
       const target = opts.targetBlank ? ' target="_blank" rel="noreferrer"' : ''
-      return `<a href="${href()}"${title}${target}>${render(token.children, opts)}</a>`
+      return `<a href="${esc(href())}"${title}${target}>${render(token.children, opts)}</a>`
     case 'img':
       const titleAttr = token.title ? ` title="${esc(token.title)}"` : ''
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}"${titleAttr} />`
