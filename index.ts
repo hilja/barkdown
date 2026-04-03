@@ -1,9 +1,9 @@
 // oxfmt-ignore
 type Token =
   | BlockquoteToken | BreakToken | CodeBlockToken | CodeToken | EmToken
-  | HeadingToken | HrToken | ImgToken | InlineRootToken | LinkToken
-  | ListItemToken | ListToken | ParagraphToken | StrikeToken | StrongToken
-  | TextToken
+  | HeadingToken | HrToken | HtmlToken | ImgToken | InlineRootToken
+  | LinkToken | ListItemToken | ListToken | ParagraphToken | StrikeToken
+  | StrongToken | TextToken
 
 type BlockquoteToken = { type: 'blockquote'; children: Token[] }
 type BreakToken = { type: 'break' }
@@ -17,6 +17,7 @@ type CodeToken = { type: 'code'; code: string }
 type EmToken = { type: 'em'; children: Token[] }
 type HeadingToken = { type: 'heading'; level: number; children: Token[] }
 type HrToken = { type: 'hr' }
+type HtmlToken = { type: 'html'; value: string }
 type ImgToken = { type: 'img'; alt: string; src: string }
 type InlineRootToken = { type: 'inline_root'; children: Token[] }
 type LinkToken = {
@@ -120,6 +121,7 @@ type GroupMap = {
 
 // Line break placeholder
 const BREAK = '__BREAK__'
+const BREAK_SENTINEL = '\u001F'
 
 // Blocks
 const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
@@ -137,8 +139,7 @@ const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 
 // Inline (y = sticky regex)
-const STRONG = /(?<![0-9A-Za-z])(\*\*|__)(?<text>.+?)\1(?![0-9A-Za-z])/y
-const EM = /(?<![0-9A-Za-z])(\*|_)(?<text>\S+?)\1(?![0-9A-Za-z])/y
+const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
 const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
 const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/y
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
@@ -347,7 +348,7 @@ const htmlCommentRule: BlockRule<any> = {
   },
   handler(_groups, ctx) {
     return {
-      token: createTextToken(`${ctx.line}\n`),
+      token: createHtmlToken(`${ctx.line}\n`),
       linesConsumed: 1,
     }
   },
@@ -436,14 +437,34 @@ const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
 function readHtmlToken(
   text: string,
   start: number
-): { end: number; token: TextToken } | undefined {
+): { end: number; token: HtmlToken } | undefined {
   const match = readHtmlElement(text, start)
-  if (!match) return
+  if (match) {
+    return {
+      end: match.end,
+      token: createHtmlToken(match.value),
+    }
+  }
+
+  const open = readHtmlOpenTag(text, start)
+  if (!open) return
 
   return {
-    end: match.end,
-    token: createTextToken(match.value),
+    end: open.end,
+    token: createHtmlToken(text.slice(start, open.end)),
   }
+}
+
+function readAutolink(
+  text: string,
+  start: number
+): { end: number; token: LinkToken } | undefined {
+  const match = AUTO_LINK.exec(text.slice(start))
+  const href = match?.groups?.href
+
+  return href
+    ? { end: start + match[0].length, token: createAutoLinkToken(href) }
+    : undefined
 }
 
 const imgRule: InlineRule<'img'> = {
@@ -458,31 +479,152 @@ const imgRule: InlineRule<'img'> = {
   },
 }
 
-const strongRule: InlineRule<'strong'> = {
-  name: 'strong',
-  regex: STRONG,
-  handler(group, ctx) {
-    return {
-      type: 'strong',
-      children: tokenizeInline(group.text, ctx.refs),
-    }
-  },
+type DelimiterRun = {
+  char: '*' | '_'
+  token: TextToken
+  length: number
+  canOpen: boolean
+  canClose: boolean
 }
 
-const emRule: InlineRule<'em'> = {
-  name: 'em',
-  regex: EM,
-  handler(group, ctx, match) {
-    // Thematic breaks should be handled with a text token
-    if (/^(\*{3}|_{3})$/.test(match[0])) {
-      return createTextToken(match[0])
-    }
+function isWhitespaceChar(char?: string) {
+  return !char || /\s/u.test(char)
+}
 
-    return {
-      type: 'em',
-      children: tokenizeInline(group.text, ctx.refs),
+function isPunctuationChar(char?: string) {
+  return !!char && /[\p{P}\p{S}]/u.test(char)
+}
+
+function readDelimiterRun(text: string, start: number) {
+  const char = text[start]
+  if (char !== '*' && char !== '_') return
+
+  let end = start
+  while (text[end] === char) end++
+
+  const before = text[start - 1]
+  const after = text[end]
+  const beforeWhitespace = isWhitespaceChar(before)
+  const afterWhitespace = isWhitespaceChar(after)
+  const beforePunctuation = isPunctuationChar(before)
+  const afterPunctuation = isPunctuationChar(after)
+
+  const leftFlanking =
+    !afterWhitespace &&
+    (!afterPunctuation || beforeWhitespace || beforePunctuation)
+  const rightFlanking =
+    !beforeWhitespace &&
+    (!beforePunctuation || afterWhitespace || afterPunctuation)
+
+  const canOpen =
+    char === '*'
+      ? leftFlanking
+      : leftFlanking && (!rightFlanking || beforePunctuation)
+  const canClose =
+    char === '*'
+      ? rightFlanking
+      : rightFlanking && (!leftFlanking || afterPunctuation)
+
+  return {
+    end,
+    delimiter: {
+      char,
+      token: createTextToken(text.slice(start, end)),
+      length: end - start,
+      canOpen,
+      canClose,
+    } satisfies DelimiterRun,
+  }
+}
+
+function normalizeInlineTokens(tokens: Token[]) {
+  const out: Token[] = []
+
+  for (const token of tokens) {
+    if (token.type === 'text' && token.value === '') continue
+    const prev = out.at(-1)
+    if (token.type === 'text' && prev?.type === 'text') {
+      prev.value += token.value
+      continue
     }
-  },
+    out.push(token)
+  }
+
+  return out
+}
+
+function canPairDelimiters(opener: DelimiterRun, closer: DelimiterRun) {
+  if (opener.char !== closer.char || !opener.canOpen || !closer.canClose) {
+    return false
+  }
+
+  if (
+    (opener.canClose || closer.canOpen) &&
+    (opener.length + closer.length) % 3 === 0 &&
+    (opener.length % 3 !== 0 || closer.length % 3 !== 0)
+  ) {
+    return false
+  }
+
+  return true
+}
+
+function processEmphasis(tokens: Token[], delimiters: DelimiterRun[]) {
+  let changed = true
+
+  while (changed) {
+    changed = false
+
+    for (let i = 0; i < delimiters.length; i++) {
+      const closer = delimiters[i]
+      if (!closer || !closer.canClose || closer.length === 0) continue
+
+      let matched = false
+
+      for (let j = i - 1; j >= 0; j--) {
+        const opener = delimiters[j]
+        if (!opener || !canPairDelimiters(opener, closer)) continue
+
+        const openerIndex = tokens.indexOf(opener.token)
+        const closerIndex = tokens.indexOf(closer.token)
+        if (openerIndex < 0 || closerIndex < 0 || openerIndex >= closerIndex) {
+          continue
+        }
+
+        const used = opener.length >= 2 && closer.length >= 2 ? 2 : 1
+        const children = normalizeInlineTokens(
+          tokens.slice(openerIndex + 1, closerIndex)
+        )
+
+        const wrapped: Token =
+          used === 2 ? { type: 'strong', children } : { type: 'em', children }
+
+        opener.length -= used
+        closer.length -= used
+        opener.token.value = opener.token.value.slice(0, opener.length)
+        closer.token.value = closer.token.value.slice(used)
+
+        const replacement: Token[] = []
+        if (opener.token.value !== '') replacement.push(opener.token)
+        replacement.push(wrapped)
+        if (closer.token.value !== '') replacement.push(closer.token)
+
+        tokens.splice(
+          openerIndex,
+          closerIndex - openerIndex + 1,
+          ...replacement
+        )
+        delimiters = delimiters.filter(delimiter => delimiter.length > 0)
+        changed = true
+        matched = true
+        break
+      }
+
+      if (matched) break
+    }
+  }
+
+  return normalizeInlineTokens(tokens)
 }
 
 function readBacktickRun(
@@ -635,12 +777,7 @@ const strikeRule: InlineRule<'strike'> = {
   },
 }
 
-const INLINE_RULES: InlineRule<any>[] = [
-  imgRule,
-  strongRule,
-  emRule,
-  strikeRule,
-]
+const INLINE_RULES: InlineRule<any>[] = [imgRule, strikeRule]
 
 function createMatch<K extends keyof GroupMap>(
   value: string,
@@ -768,6 +905,21 @@ function createLinkToken(
     href,
     title,
     children: tokenizeInline(label, refs),
+  }
+}
+
+function createHtmlToken(value: string): HtmlToken {
+  return {
+    type: 'html',
+    value,
+  }
+}
+
+function createAutoLinkToken(href: string): LinkToken {
+  return {
+    type: 'link',
+    href,
+    children: [createTextToken(href)],
   }
 }
 
@@ -980,25 +1132,78 @@ function readHtmlElement(
   return undefined
 }
 
+function endsInsideHtmlTag(text: string) {
+  const lastOpen = text.lastIndexOf('<')
+  const lastClose = text.lastIndexOf('>')
+
+  if (lastOpen <= lastClose) return false
+
+  return /^<\/?[A-Za-z][^>]*$/u.test(text.slice(lastOpen))
+}
+
+function splitBreakTextToken(token: TextToken): Token[] {
+  const parts = token.value.split(BREAK_SENTINEL)
+  const tokens: Token[] = []
+
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] !== '') tokens.push(createTextToken(parts[i]!))
+    if (i < parts.length - 1) tokens.push({ type: 'break' })
+  }
+
+  return tokens
+}
+
+function expandBreakTokens(tokens: Token[]): Token[] {
+  return normalizeInlineTokens(
+    tokens.flatMap(token => {
+      switch (token.type) {
+        case 'text':
+          return splitBreakTextToken(token)
+        case 'em':
+        case 'strong':
+        case 'strike':
+        case 'link':
+        case 'paragraph':
+        case 'heading':
+        case 'inline_root':
+        case 'blockquote':
+        case 'list_item':
+          return [{ ...token, children: expandBreakTokens(token.children) }]
+        case 'list':
+          return [
+            {
+              ...token,
+              items: token.items.map(item => ({
+                ...item,
+                children: expandBreakTokens(item.children),
+              })),
+            },
+          ]
+        case 'break':
+        case 'code':
+        case 'code_block':
+        case 'hr':
+        case 'html':
+        case 'img':
+          return [token]
+        default:
+          return [token]
+      }
+    })
+  )
+}
+
 function tokenizeInlineWithBreaks(
   lines: string[],
   refs: Refs,
   preserveSoftBreaks = false
 ): Token[] {
-  const result: Token[] = []
   let segment = ''
   let seen = false
   let pendingBreaks = 0
 
-  function flush() {
-    if (segment === '') return
-    const text = preserveSoftBreaks ? trimInlineSegment(segment) : segment
-    result.push(...tokenizeInline(text, refs))
-    segment = ''
-    seen = true
-  }
-
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? ''
     if (line.trim() === '') continue
 
     // Delay placeholder breaks until real content follows
@@ -1008,40 +1213,53 @@ function tokenizeInlineWithBreaks(
     }
 
     // Hard line breaks, a double-space or a backslash, trim them out from the
-    // line though. But inside code spans line endings become spaces instead,
-    // regardless of inline rendering mode.
+    // line though. But inside code spans and HTML tags line endings are kept
+    // literal.
+    const followsHardBreak = pendingBreaks > 0
     const continuesLine = pendingBreaks === 0 && (seen || segment !== '')
     const insideCodeSpan = continuesLine && endsInsideCodeSpan(segment)
+    const insideHtmlTag = continuesLine && endsInsideHtmlTag(segment)
 
     let codeSpanText = segment
     if (continuesLine) codeSpanText += '\n'
     codeSpanText += line
 
+    const nextLine = lines[i + 1] ?? ''
+    const hasFollowingContent = nextLine.trim() !== ''
     const hasHardBreak =
-      !endsInsideCodeSpan(codeSpanText) && HARD_BREAK.test(line)
+      hasFollowingContent &&
+      !endsInsideHtmlTag(codeSpanText) &&
+      !endsInsideCodeSpan(codeSpanText) &&
+      HARD_BREAK.test(line)
     const cleanLine = hasHardBreak ? line.replace(HARD_BREAK, '').trim() : line
+    const normalizedLine =
+      followsHardBreak && !insideCodeSpan && !insideHtmlTag
+        ? trimInlineSegment(line)
+        : line
 
     if (pendingBreaks > 0) {
-      flush()
-      while (pendingBreaks > 0) {
-        result.push({ type: 'break' })
-        pendingBreaks--
+      segment = segment.replace(/[ \t]+$/u, '')
+      segment += BREAK_SENTINEL.repeat(pendingBreaks)
+      pendingBreaks = 0
+    } else if (
+      continuesLine &&
+      (preserveSoftBreaks || insideCodeSpan || insideHtmlTag)
+    ) {
+      if (!insideCodeSpan && !insideHtmlTag) {
+        segment = segment.replace(/[ \t]+$/u, '')
       }
-    } else if (continuesLine && (preserveSoftBreaks || insideCodeSpan)) {
       segment += '\n'
     }
 
-    segment += cleanLine
+    segment += hasHardBreak ? cleanLine : normalizedLine
+    seen = true
 
     // Delay hard breaks too so trailing artifacts are dropped in one place
-    if (hasHardBreak) {
-      seen = true
-      pendingBreaks++
-    }
+    if (hasHardBreak) pendingBreaks++
   }
 
-  flush()
-  return result
+  const text = preserveSoftBreaks ? trimInlineSegment(segment) : segment
+  return expandBreakTokens(tokenizeInline(text, refs))
 }
 
 /**
@@ -1073,6 +1291,7 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
  */
 function tokenizeInline(text: string, refs: Refs): Token[] {
   const tokens: Token[] = []
+  const delimiters: DelimiterRun[] = []
   let cursor = 0
 
   while (cursor < text.length) {
@@ -1086,8 +1305,15 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       continue
     }
 
-    // Handle HTML
+    // Handle HTML and autolinks
     if (text[cursor] === '<') {
+      const autolink = readAutolink(text, cursor)
+      if (autolink) {
+        tokens.push(autolink.token)
+        cursor = autolink.end
+        continue
+      }
+
       const html = readHtmlToken(text, cursor)
       if (html) {
         tokens.push(html.token)
@@ -1111,6 +1337,19 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       tokens.push(createTextToken(text.slice(cursor, end)))
       cursor = end
       continue
+    }
+
+    // Handle emphasis delimiters
+    if (text[cursor] === '*' || text[cursor] === '_') {
+      const run = readDelimiterRun(text, cursor)
+      if (run) {
+        tokens.push(run.delimiter.token)
+        if (run.delimiter.canOpen || run.delimiter.canClose) {
+          delimiters.push(run.delimiter)
+        }
+        cursor = run.end
+        continue
+      }
     }
 
     // Handle links
@@ -1174,7 +1413,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
     }
   }
 
-  return tokens
+  return processEmphasis(tokens, delimiters)
 }
 
 /**
@@ -1433,8 +1672,10 @@ function renderToken(token: Token, opts: Opts): string {
       return `<s>${render(token.children, opts)}</s>`
     case 'em':
       return `<em>${render(token.children, opts)}</em>`
-    case 'text':
+    case 'html':
       return token.value
+    case 'text':
+      return esc(token.value)
     case 'link':
       const url = URL.parse(token.href)
       const href = url ? url.href : encodeURI(token.href)
