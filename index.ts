@@ -122,6 +122,7 @@ type GroupMap = {
 // Line break placeholder
 const BREAK = '__BREAK__'
 const BREAK_SENTINEL = '\u001F'
+const LAZY_CONTINUATION = '\u001E'
 
 // Blocks
 const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
@@ -150,6 +151,7 @@ const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const ORDERED_LIST_MARKER = /[0-9]+[.)]/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
+const SETEX_OPEN = /^ {0,3}(=+|-+)\s*$/
 
 function createListReg(reg: RegExp) {
   return new RegExp(
@@ -200,6 +202,14 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
 
     for (let i = start; i < lines.length; i++) {
       let line = lines[i] ?? ''
+
+      if (line === '' && open) {
+        const last = lines.length === i + 1
+        code += last ? '' : '\n'
+        linesConsumed++
+        continue
+      }
+
       const groups = getGroups<'indentedCode'>(this.regex.exec(line))
       if (!groups) break
 
@@ -248,12 +258,31 @@ const blockquoteRule: BlockRule<'blockquote'> = {
     let i = index
 
     while (i < lines.length) {
-      const match = this.regex.exec(lines[i] ?? '')
-      const group = getGroups<'blockquote'>(match)
-      if (!group) break
+      const line = lines[i] ?? ''
+      const group = getGroups<'blockquote'>(this.regex.exec(line))
 
-      quotedLines.push(group.text)
-      i++
+      if (group) {
+        quotedLines.push(group.text)
+        i++
+        continue
+      }
+
+      if (
+        quotedLines.length > 0 &&
+        line.trim() !== '' &&
+        !ATX.test(line) &&
+        !FENCE.test(line) &&
+        !HR.test(line) &&
+        !HTML_COMMENT.test(line) &&
+        !INDENT.test(line) &&
+        !LIST_MARKER.test(line)
+      ) {
+        quotedLines.push(`${LAZY_CONTINUATION}${line}`)
+        i++
+        continue
+      }
+
+      break
     }
 
     return {
@@ -354,33 +383,36 @@ const htmlCommentRule: BlockRule<any> = {
   },
 }
 
+const PARAGRAPH_BREAKS = new RegExp(
+  [
+    ATX.source,
+    BLOCKQUOTE.source,
+    FENCE.source,
+    HR.source,
+    HTML_COMMENT.source,
+    LIST_MARKER.source,
+    REF_LINK.source,
+  ].join('|')
+)
+
 const paragraphRule: BlockRule<any> = {
   name: 'paragraph',
   regex: /.*/,
   match(ctx) {
     return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
   },
-  handler(_groups, ctx) {
-    const lines: string[] = []
-    let i = ctx.index
+  handler(_groups, { lines, index, opts, refs }) {
+    const out: string[] = []
+    let i = index
 
-    while (i < ctx.lines.length) {
-      const line = ctx.lines[i] ?? ''
+    while (i < lines.length) {
+      const line = lines[i] ?? ''
 
       // Interrupt paragraphs
-      // - Ref links are parsed with the scanner
-      // - Stop before <hr> so it can be parsed as its own block
-      // - Stop before standalone block HTML like comments
-      // - `Foo\n- foo` should render a paragraph and a list
-      if (
-        REF_LINK.test(line) ||
-        HR.test(line) ||
-        HTML_COMMENT.test(line) ||
-        BLOCKQUOTE.test(line) ||
-        FENCE.test(line) ||
-        LIST_MARKER.test(line) ||
-        ATX.test(line)
-      ) {
+      if (PARAGRAPH_BREAKS.test(line)) break
+
+      // Setex heading
+      if (!opts.inline && out.length > 0 && SETEX_OPEN.test(line)) {
         break
       }
 
@@ -388,26 +420,33 @@ const paragraphRule: BlockRule<any> = {
       // paragraph can be wrapped separately. In inline mode, keep collecting
       // and turn blank lines into <br /> markers instead
       if (line.trim() === '') {
-        if (!ctx.opts.inline) break
+        if (!opts.inline) break
 
-        const next = ctx.lines[i + 1] ?? ''
-        if (next.trim() !== '') lines.push(BREAK)
+        const next = lines[i + 1] ?? ''
+        if (next.trim() !== '') out.push(BREAK)
         i++
         continue
       }
 
-      lines.push(line)
+      out.push(line)
       i++
     }
 
+    const underline = lines[i] ?? ''
+    const isSetex = !opts.inline && out.length > 0 && SETEX_OPEN.test(underline)
+
     return {
-      token: {
-        // Handle inline rendering mode
-        type: ctx.opts.inline ? 'inline_root' : 'paragraph',
-        // Process line breaks here
-        children: tokenizeInlineWithBreaks(lines, ctx.refs, !ctx.opts.inline),
-      },
-      linesConsumed: i - ctx.index,
+      token: isSetex
+        ? {
+            type: 'heading',
+            level: underline.trimStart()[0] === '=' ? 1 : 2,
+            children: tokenizeInline(out.join('\n'), refs),
+          }
+        : {
+            type: opts.inline ? 'inline_root' : 'paragraph',
+            children: tokenizeInlineWithBreaks(out, refs, !opts.inline),
+          },
+      linesConsumed: i - index + (isSetex ? 1 : 0),
     }
   },
 }
@@ -709,6 +748,7 @@ function trimInlineSegment(text: string): string {
 
   while (cursor < text.length) {
     if (lineStart) {
+      if (text[cursor] === LAZY_CONTINUATION) cursor++
       while (text[cursor] === ' ' || text[cursor] === '\t') cursor++
     }
 
@@ -723,7 +763,7 @@ function trimInlineSegment(text: string): string {
     const char = text[cursor]
     if (char === undefined) break
 
-    out += char
+    if (char !== LAZY_CONTINUATION) out += char
     cursor++
     lineStart = char === '\n'
   }
@@ -967,17 +1007,13 @@ function readBalanced(
   return undefined
 }
 
-function parseInlineLink(
-  text: string,
-  start: number
-): { end: number; href: string; title?: string } | undefined {
-  const link = readBalanced(text, start, '(', ')')
-  if (!link) return
+type MdUrl = { href: string; title?: string }
 
-  if (/[\r\n]/.test(link.value)) return
-
-  // Example strings: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
-  const values = link.value.trimEnd()
+/**
+ * This util parses Markdown link and image URL string.
+ * Href title combo string: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
+ */
+function parseMdUrl(values: string): MdUrl | undefined {
   // Split the value on space or tab followed by " ' (
   const [rawHref, title] = values
     .split(/(?: |\t)+["(']/)
@@ -995,10 +1031,22 @@ function parseInlineLink(
   const href = rawHref?.replace(/^<|>$/g, '')
 
   return {
-    end: link.end,
     href: unescapeMdEscapes(href ?? values),
     title: title ? unescapeMdEscapes(title) : undefined,
   }
+}
+
+function parseInlineLink(
+  text: string,
+  start: number
+): (MdUrl & { end: number }) | undefined {
+  const link = readBalanced(text, start, '(', ')')
+  if (!link) return
+  if (/[\r\n]/.test(link.value)) return
+
+  const url = parseMdUrl(link.value.trimEnd())
+
+  return url ? { end: link.end, title: url.title, href: url.href } : undefined
 }
 
 function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
@@ -1305,7 +1353,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       continue
     }
 
-    // Handle HTML and autolinks
+    // Handle HTML and auto-links
     if (text[cursor] === '<') {
       const autolink = readAutolink(text, cursor)
       if (autolink) {
