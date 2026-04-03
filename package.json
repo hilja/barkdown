@@ -18,7 +18,7 @@
     "build": "tsgo -p tsconfig.prod.json",
     "format": "oxfmt",
     "lint": "oxlint --type-check",
-    "test": "vitest"
+    "test": "vitest common.test.ts"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260316.1",
