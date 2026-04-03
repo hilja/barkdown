@@ -61,7 +61,7 @@ type InlineRule<K extends keyof GroupMap> = {
     match: RegExpExecArray
   ) => Token
 }
-type Refs = Record<string, string>
+type Refs = Record<string, MdUrl>
 type BlockCtx = {
   index: number
   line: string
@@ -99,6 +99,21 @@ type ParsedLinkMatch =
       type: 'reference'
       end: number
       label: string
+      ref: string
+    }
+
+type ParsedImageMatch =
+  | {
+      type: 'inline'
+      end: number
+      src: string
+      alt: string
+      title?: string
+    }
+  | {
+      type: 'reference'
+      end: number
+      alt: string
       ref: string
     }
 
@@ -141,10 +156,9 @@ const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 
 // Inline (y = sticky regex)
 const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
-const REF_LINK = /^\[(?<id>.+?)\]:\s+(?<href>.+)$/
-const IMG = /(?:!\[(?<alt>[^\]]*?)\]\((?<src>[^)]+?)\))/y
+const REF_LINK = /^\[(?<id>[^[\]]+?)\]:\s+(?<href>.+)$/
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
-// NOTE: links and reference links are parsed with the scanners, not regex
+// NOTE: links and images are parsed with the scanners, not regex
 
 // Utils
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
@@ -506,18 +520,6 @@ function readAutolink(
     : undefined
 }
 
-const imgRule: InlineRule<'img'> = {
-  name: 'img',
-  regex: IMG,
-  handler(groups) {
-    return {
-      type: 'img',
-      alt: groups.alt,
-      src: groups.src,
-    }
-  },
-}
-
 const strikeRule: InlineRule<'strike'> = {
   name: 'strike',
   regex: STRIKE,
@@ -529,7 +531,7 @@ const strikeRule: InlineRule<'strike'> = {
   },
 }
 
-const INLINE_RULES: InlineRule<any>[] = [imgRule, strikeRule]
+const INLINE_RULES: InlineRule<any>[] = [strikeRule]
 
 type DelimiterRun = {
   char: '*' | '_'
@@ -963,6 +965,55 @@ function createAutoLinkToken(href: string): LinkToken {
   }
 }
 
+function collectText(tokens: Token[]): string {
+  return tokens
+    .map(token => {
+      switch (token.type) {
+        case 'text':
+          return token.value
+        case 'code':
+          return token.code
+        case 'img':
+          return token.alt
+        case 'em':
+        case 'strong':
+        case 'strike':
+        case 'link':
+        case 'inline_root':
+        case 'paragraph':
+        case 'heading':
+        case 'blockquote':
+        case 'list_item':
+          return collectText(token.children)
+        case 'list':
+          return token.items.map(item => collectText(item.children)).join('')
+        case 'break':
+          return '\n'
+        case 'code_block':
+        case 'hr':
+        case 'html':
+          return ''
+        default:
+          return ''
+      }
+    })
+    .join('')
+}
+
+function createImageToken(
+  alt: string,
+  src: string,
+  refs: Refs,
+  title?: string
+): ImgToken {
+  return {
+    type: 'img',
+    src,
+    title,
+    alt: collectText(tokenizeInline(alt, refs)),
+  }
+}
+
 function createTextToken(value: string): TextToken {
   return {
     type: 'text',
@@ -1050,6 +1101,44 @@ function parseInlineLink(
   return url ? { end: link.end, title: url.title, href: url.href } : undefined
 }
 
+function parseImageAt(
+  text: string,
+  start: number
+): ParsedImageMatch | undefined {
+  if (text[start] !== '!' || text[start + 1] !== '[') return
+
+  const label = readBalanced(text, start + 1, '[', ']')
+  if (!label) return
+
+  if (text[label.end] === '(') {
+    const image = parseInlineLink(text, label.end)
+    if (!image) return
+    return {
+      type: 'inline',
+      alt: label.value,
+      src: image.href,
+      title: image.title,
+      end: image.end,
+    }
+  }
+
+  if (label.value.includes('[') || label.value.includes(']')) return
+
+  const out: ParsedImageMatch = {
+    type: 'reference',
+    alt: label.value,
+    ref: label.value,
+    end: label.end,
+  }
+
+  if (text[label.end] === '[') {
+    const ref = readBalanced(text, label.end, '[', ']')
+    if (ref) Object.assign(out, { ref: ref.value || label.value, end: ref.end })
+  }
+
+  return out
+}
+
 function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[start] !== '[') return
 
@@ -1082,7 +1171,7 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[label.end] === '[') {
     const ref = readBalanced(text, label.end, '[', ']')
     // Add ref if we have it
-    if (ref) Object.assign(out, { ref: ref.value, end: ref.end })
+    if (ref) Object.assign(out, { ref: ref.value || label.value, end: ref.end })
   }
 
   return out
@@ -1401,6 +1490,46 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       }
     }
 
+    // Handle images
+    if (text[cursor] === '!') {
+      const image = parseImageAt(text, cursor)
+
+      if (!image) {
+        const label =
+          text[cursor + 1] === '['
+            ? readBalanced(text, cursor + 1, '[', ']')
+            : undefined
+
+        if (label && (label.value.includes('[') || label.value.includes(']'))) {
+          tokens.push(createTextToken(text.slice(cursor, label.end)))
+          cursor = label.end
+          continue
+        }
+
+        tokens.push(createTextToken(text[cursor]!))
+        cursor++
+        continue
+      }
+
+      if (image.type === 'reference') {
+        const ref = refs[normalizeRefId(image.ref)]
+
+        if (!ref) {
+          tokens.push(createTextToken(text.slice(cursor, image.end)))
+          cursor = image.end
+          continue
+        }
+
+        tokens.push(createImageToken(image.alt, ref.href, refs, ref.title))
+        cursor = image.end
+        continue
+      }
+
+      tokens.push(createImageToken(image.alt, image.src, refs, image.title))
+      cursor = image.end
+      continue
+    }
+
     // Handle links
     if (text[cursor] === '[') {
       const link = parseLinkAt(text, cursor)
@@ -1415,17 +1544,17 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       // Reference links look up their href from collected definitions
       if (link.type === 'reference') {
         // Find href for the ref link.
-        const href = refs[normalizeRefId(link.ref)]
+        const ref = refs[normalizeRefId(link.ref)]
 
         // Unknown references are emitted as plain text
-        if (!href) {
+        if (!ref) {
           tokens.push(createTextToken(text.slice(cursor, link.end)))
           cursor = link.end
           continue
         }
 
         // Assemble the resolved reference link
-        tokens.push(createLinkToken(link.label, href, refs))
+        tokens.push(createLinkToken(link.label, ref.href, refs, ref.title))
         cursor = link.end
         continue
       }
@@ -1669,7 +1798,10 @@ function extractReferences(lines: string[]) {
   const refs: Refs = {}
   for (const line of lines) {
     const group = getGroups<'ref'>(REF_LINK.exec(line))
-    if (group) refs[normalizeRefId(group.id)] = group.href
+    if (!group) continue
+
+    const ref = parseMdUrl(group.href.trimEnd())
+    if (ref) refs[normalizeRefId(group.id)] = ref
   }
   return refs
 }
@@ -1726,13 +1858,11 @@ function renderToken(token: Token, opts: Opts): string {
     case 'text':
       return esc(token.value)
     case 'link':
-      const url = URL.parse(token.href)
-      const href = url ? url.href : encodeURI(token.href)
       const title = token.title ? ` title="${esc(token.title)}"` : ''
       const target = opts.targetBlank ? ' target="_blank" rel="noreferrer"' : ''
-      return `<a href="${href}"${title}${target}>${render(token.children, opts)}</a>`
+      return `<a href="${encodeURI(token.href)}"${title}${target}>${render(token.children, opts)}</a>`
     case 'img':
-      const titleAttr = token.title ? ` title="${token.title}"` : ''
+      const titleAttr = token.title ? ` title="${esc(token.title)}"` : ''
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}"${titleAttr} />`
     case 'list_item':
       return renderListItem(token, opts)
