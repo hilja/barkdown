@@ -99,6 +99,7 @@ type ParsedLinkMatch =
       type: 'reference'
       end: number
       label: string
+      labelEnd: number
       ref: string
     }
 
@@ -155,10 +156,8 @@ const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 
 // Inline (y = sticky regex)
-const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
-const REF_LINK = /^\[(?<id>[^[\]]+?)\]:\s+(?<href>.+)$/
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
-// NOTE: links and images are parsed with the scanners, not regex
+const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
 
 // Utils
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
@@ -166,6 +165,18 @@ const ORDERED_LIST_MARKER = /[0-9]+[.)]/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 const SETEX_OPEN = /^ {0,3}(=+|-+)\s*$/
+
+function isInlineWhitespace(char?: string) {
+  return !!char && [' ', '\t'].includes(char)
+}
+
+function isQuoteDelimiter(char?: string): char is '"' | "'" {
+  return !!char && ['"', "'"].includes(char)
+}
+
+function isLinkTitleOpener(char?: string) {
+  return !!char && ['"', "'", '('].includes(char)
+}
 
 function createListReg(reg: RegExp) {
   return new RegExp(
@@ -218,6 +229,9 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
       let line = lines[i] ?? ''
 
       if (line === '' && open) {
+        const next = lines[i + 1] ?? ''
+        if (next !== '' && !this.regex.exec(next)) break
+
         const last = lines.length === i + 1
         code += last ? '' : '\n'
         linesConsumed++
@@ -405,7 +419,6 @@ const PARAGRAPH_BREAKS = new RegExp(
     HR.source,
     HTML_COMMENT.source,
     LIST_MARKER.source,
-    REF_LINK.source,
   ].join('|')
 )
 
@@ -764,7 +777,7 @@ function trimInlineSegment(text: string): string {
   while (cursor < text.length) {
     if (lineStart) {
       if (text[cursor] === LAZY_CONTINUATION) cursor++
-      while (text[cursor] === ' ' || text[cursor] === '\t') cursor++
+      while (isInlineWhitespace(text[cursor])) cursor++
     }
 
     const code = text[cursor] === '`' ? readCodeSpan(text, cursor) : undefined
@@ -870,6 +883,12 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
   let i = 0
 
   while (i < lines.length) {
+    const ref = readReferenceDefinition(lines, i)
+    if (ref) {
+      i += ref.linesConsumed
+      continue
+    }
+
     const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
     if (block) {
       tokens.push(block.token)
@@ -879,6 +898,12 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
 
     const inlineLines: string[] = []
     while (i < lines.length) {
+      const ref = readReferenceDefinition(lines, i)
+      if (ref) {
+        i += ref.linesConsumed
+        continue
+      }
+
       const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
       if (block) break
       inlineLines.push(lines[i] || '')
@@ -897,10 +922,16 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
 }
 
 /**
- * Refs are case insensitive
+ * Make refs case insensitive and collapse internal whitespace
  */
 function normalizeRefId(id: string): string {
-  return id.trim().toLowerCase()
+  return id
+    .replaceAll('\\[', '[')
+    .replaceAll('\\]', ']')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase()
+    .replaceAll('ß', 'ss')
 }
 
 /**
@@ -1060,31 +1091,208 @@ function readBalanced(
 
 type MdUrl = { href: string; title?: string }
 
+function decodeHtmlEntities(value: string) {
+  const named: Record<string, string> = {
+    amp: '&',
+    apos: "'",
+    auml: 'ä',
+    gt: '>',
+    lt: '<',
+    nbsp: '\u00A0',
+    quot: '"',
+  }
+
+  return value.replace(
+    /&(?:#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/g,
+    match => {
+      const body = match.slice(1, -1)
+
+      // TODO: unify these two branches
+      if (body.startsWith('#x')) {
+        const codePoint = Number.parseInt(body.slice(2), 16)
+        return Number.isNaN(codePoint) ? match : String.fromCodePoint(codePoint)
+      }
+
+      if (body.startsWith('#')) {
+        const codePoint = Number.parseInt(body.slice(1), 10)
+        return Number.isNaN(codePoint) ? match : String.fromCodePoint(codePoint)
+      }
+
+      return named[body] ?? match
+    }
+  )
+}
+
+function skipLinkWhitespace(text: string, start: number) {
+  let i = start
+  let sawLineEnding = false
+
+  while (i < text.length) {
+    const char = text[i]
+
+    if (isInlineWhitespace(char)) {
+      i++
+      continue
+    }
+
+    if (char === '\n') {
+      if (sawLineEnding) return undefined
+      sawLineEnding = true
+      i++
+      continue
+    }
+
+    break
+  }
+
+  return i
+}
+
+function readLinkDestination(
+  text: string,
+  start: number
+): { end: number; href: string } | undefined {
+  if (text[start] === '<') {
+    let i = start + 1
+
+    while (i < text.length) {
+      const escaped = readEscape(text, i)
+      if (escaped) {
+        i = escaped.end
+        continue
+      }
+
+      const char = text[i]
+      if (char === undefined || char === '\n' || char === '<') return
+      if (char === '>') {
+        return {
+          href: text.slice(start + 1, i),
+          end: i + 1,
+        }
+      }
+
+      i++
+    }
+
+    return
+  }
+
+  let i = start
+  let depth = 0
+
+  while (i < text.length) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      i = escaped.end
+      continue
+    }
+
+    const char = text[i]
+    if (char === undefined || isInlineWhitespace(char) || char === '\n') {
+      break
+    }
+
+    // TODO: maybe use const pairs = { '(': ')' }
+    if (char === '(') depth++
+    if (char === ')') {
+      if (depth === 0) break
+      depth--
+    }
+
+    i++
+  }
+
+  if (i === start) return
+
+  return {
+    href: text.slice(start, i),
+    end: i,
+  }
+}
+
+function readLinkTitle(
+  text: string,
+  start: number
+): { end: number; title: string } | undefined {
+  const open = text[start]
+  // TODO: maybe use `const pairs = { '(': ')' }`
+  const close = open === '(' ? ')' : open
+  if (open !== '"' && open !== "'" && open !== '(') return
+
+  let i = start + 1
+
+  while (i < text.length) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      i = escaped.end
+      continue
+    }
+
+    if (text[i] === '\n' && text[i + 1] === '\n') return
+    if (text[i] === close) {
+      return {
+        title: text.slice(start + 1, i),
+        end: i + 1,
+      }
+    }
+
+    i++
+  }
+}
+
+function scanMdUrl(
+  values: string,
+  start = 0
+): (MdUrl & { end: number }) | undefined {
+  const destStart = skipLinkWhitespace(values, start)
+  if (destStart === undefined) return
+
+  const destination = readLinkDestination(values, destStart)
+  if (!destination) return
+
+  const titleStart = skipLinkWhitespace(values, destination.end)
+  if (titleStart === undefined) return
+
+  let end = destination.end
+  let title: string | undefined
+
+  if (titleStart < values.length) {
+    if (
+      titleStart === destination.end &&
+      isLinkTitleOpener(values[titleStart])
+    ) {
+      return
+    }
+
+    const parsedTitle = readLinkTitle(values, titleStart)
+    if (isLinkTitleOpener(values[titleStart])) {
+      if (!parsedTitle) return
+      title = decodeHtmlEntities(unescapeMdEscapes(parsedTitle.title))
+      end = parsedTitle.end
+    }
+  }
+
+  return {
+    href: decodeHtmlEntities(unescapeMdEscapes(destination.href)),
+    title,
+    end,
+  }
+}
+
 /**
  * This util parses Markdown link and image URL string.
  * Href title combo string: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
  */
 function parseMdUrl(values: string): MdUrl | undefined {
-  // Split the value on space or tab followed by " ' (
-  const [rawHref, rawTitle] = values
-    .split(/(?: |\t)+["(']/)
-    .map((value, i) => {
-      // Remove the remaining wrappers " ' )
-      const unwrapped = i === 1 ? value.replace(/[")']$/, '') : value
-      // Only keep two
-      return i > 1 ? undefined : unwrapped.trim()
-    })
-    .filter(Boolean)
+  const parsed = scanMdUrl(values)
+  if (!parsed) return
 
-  // Ignore if it has spaces and no pointy brackets
-  if (rawHref?.includes(' ') && !/[<>]/.test(rawHref)) return
-  // Replace pointy brackets
-  const href = rawHref?.replace(/^<|>$/g, '')
-  const title = rawTitle ? rawTitle.replaceAll(/\*/g, '') : rawTitle
+  const tail = values.slice(parsed.end).trim()
+  if (tail !== '') return
 
   return {
-    href: unescapeMdEscapes(href ?? values),
-    title: title ? unescapeMdEscapes(title) : undefined,
+    href: parsed.href,
+    title: parsed.title,
   }
 }
 
@@ -1092,13 +1300,121 @@ function parseInlineLink(
   text: string,
   start: number
 ): (MdUrl & { end: number }) | undefined {
-  const link = readBalanced(text, start, '(', ')')
-  if (!link) return
-  if (/[\r\n]/.test(link.value)) return
+  if (text[start] !== '(') return
 
-  const url = parseMdUrl(link.value.trimEnd())
+  let i = start + 1
+  let angle = false
+  let quote: '"' | "'" | '' = ''
+  let depth = 0
 
-  return url ? { end: link.end, title: url.title, href: url.href } : undefined
+  while (i < text.length) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      i = escaped.end
+      continue
+    }
+
+    const char = text[i]
+    if (char === undefined) break
+
+    if (quote) {
+      if (char === quote) quote = ''
+      i++
+      continue
+    }
+
+    if (angle) {
+      if (char === '>') angle = false
+      i++
+      continue
+    }
+
+    if (char === '<') {
+      angle = true
+      i++
+      continue
+    }
+
+    if (isQuoteDelimiter(char)) {
+      quote = char
+      i++
+      continue
+    }
+
+    if (char === '(') {
+      depth++
+      i++
+      continue
+    }
+
+    if (char === ')') {
+      if (depth === 0) {
+        const raw = text.slice(start + 1, i)
+        if (raw.trim() === '') return { end: i + 1, href: '' }
+
+        const url = parseMdUrl(raw)
+        return url
+          ? { end: i + 1, title: url.title, href: url.href }
+          : undefined
+      }
+
+      depth--
+    }
+
+    i++
+  }
+
+  return undefined
+}
+
+function readReferenceDefinition(
+  lines: string[],
+  start: number
+): ({ id: string; linesConsumed: number } & MdUrl) | undefined {
+  const first = lines[start] ?? ''
+  if (/^(?: {4}|\t)/.test(first)) return
+
+  const chunk: string[] = []
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    chunk.push(line)
+    if (line.trim() === '') break
+  }
+
+  const text = chunk.join('\n')
+  let cursor = 0
+  while (cursor < 3 && text[cursor] === ' ') cursor++
+
+  const label = readBalanced(text, cursor, '[', ']')
+  if (
+    !label ||
+    text[label.end] !== ':' ||
+    label.value.trim() === '' ||
+    hasUnescapedBracket(label.value)
+  ) {
+    return
+  }
+
+  let best: ({ id: string; linesConsumed: number } & MdUrl) | undefined
+  let end = 0
+
+  for (let i = 0; i < chunk.length; i++) {
+    end += (chunk[i] ?? '').length
+    const parsed = scanMdUrl(text.slice(0, end), label.end + 1)
+
+    if (parsed && text.slice(parsed.end, end).trim() === '') {
+      best = {
+        id: label.value,
+        href: parsed.href,
+        title: parsed.title,
+        linesConsumed: i + 1,
+      }
+    }
+
+    end++
+  }
+
+  return best
 }
 
 function parseImageAt(
@@ -1139,30 +1455,75 @@ function parseImageAt(
   return out
 }
 
+function hasUnescapedBracket(text: string) {
+  for (let i = 0; i < text.length; i++) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      i = escaped.end - 1
+      continue
+    }
+
+    if (text[i] === '[' || text[i] === ']') return true
+  }
+
+  return false
+}
+
+function hasNestedLinkLabel(text: string) {
+  if (endsInsideCodeSpan(text) || endsInsideHtmlTag(text)) return true
+  if (/<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*$/u.test(text)) return true
+
+  for (let i = 0; i < text.length; i++) {
+    const escaped = readEscape(text, i)
+    if (escaped) {
+      i = escaped.end - 1
+      continue
+    }
+
+    if (text[i] !== '[' || text[i - 1] === '!') continue
+
+    const nested = readBalanced(text, i, '[', ']')
+    if (!nested) continue
+
+    if (text[nested.end] === '(' || text[nested.end] === '[') {
+      return true
+    }
+  }
+
+  return false
+}
+
 function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   if (text[start] !== '[') return
 
   const label = readBalanced(text, start, '[', ']')
   if (!label) return
+  if (text[label.end] === ':') return
 
   // Normal links: [link](#bar)
   // Note that `label.value` can be an img: `[![](foo.png)](#foo)`
   if (text[label.end] === '(') {
+    if (hasNestedLinkLabel(label.value)) return
+
     const link = parseInlineLink(text, label.end)
-    if (!link) return
-    return {
-      type: 'inline',
-      label: label.value,
-      href: link.href,
-      title: link.title,
-      end: link.end,
+    if (link) {
+      return {
+        type: 'inline',
+        label: label.value,
+        href: link.href,
+        title: link.title,
+        end: link.end,
+      }
     }
   }
+
+  if (label.value.trim() === '' || hasNestedLinkLabel(label.value)) return
 
   // Ref links without reference: [foo]
   const out: ParsedLinkMatch = {
     type: 'reference',
     label: label.value,
+    labelEnd: label.end,
     ref: label.value,
     end: label.end,
   }
@@ -1170,8 +1531,10 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
   // Ref links with a reference: [foo][bar]
   if (text[label.end] === '[') {
     const ref = readBalanced(text, label.end, '[', ']')
-    // Add ref if we have it
-    if (ref) Object.assign(out, { ref: ref.value || label.value, end: ref.end })
+    if (ref) {
+      if (hasUnescapedBracket(ref.value)) return
+      Object.assign(out, { ref: ref.value || label.value, end: ref.end })
+    }
   }
 
   return out
@@ -1190,6 +1553,9 @@ function readHtmlOpenTag(
   while (i < text.length && /[0-9A-Za-z-]/.test(text[i]!)) i++
 
   const tag = text.slice(start + 1, i)
+  const next = text[i]
+  if (next && next !== '>' && next !== '/' && !/\s/.test(next)) return
+
   let quote: '"' | "'" | '' = ''
 
   while (i < text.length) {
@@ -1201,7 +1567,7 @@ function readHtmlOpenTag(
       continue
     }
 
-    if (char === '"' || char === "'") {
+    if (isQuoteDelimiter(char)) {
       quote = char
       i++
       continue
@@ -1408,11 +1774,16 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   let i = 0
 
   while (i < lines.length) {
+    const ref = readReferenceDefinition(lines, i)
+    if (ref) {
+      i += ref.linesConsumed
+      continue
+    }
+
     const ctx = makeBlockCtx(lines, i, refs, opts)
     const block = matchBlock(ctx)
 
-    // Ref links are parsed with the scanner
-    if (REF_LINK.test(ctx.line) || !block) {
+    if (!block) {
       i++
       continue
     }
@@ -1548,6 +1919,18 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 
         // Unknown references are emitted as plain text
         if (!ref) {
+          if (link.end > link.labelEnd) {
+            tokens.push(createTextToken(text.slice(cursor, link.labelEnd)))
+            cursor = link.labelEnd
+            continue
+          }
+
+          if (link.end === link.labelEnd) {
+            tokens.push(createTextToken(text[cursor]!))
+            cursor++
+            continue
+          }
+
           tokens.push(createTextToken(text.slice(cursor, link.end)))
           cursor = link.end
           continue
@@ -1796,13 +2179,71 @@ function parseList(
 
 function extractReferences(lines: string[]) {
   const refs: Refs = {}
-  for (const line of lines) {
-    const group = getGroups<'ref'>(REF_LINK.exec(line))
-    if (!group) continue
+  let i = 0
+  let prevParagraphLike = false
 
-    const ref = parseMdUrl(group.href.trimEnd())
-    if (ref) refs[normalizeRefId(group.id)] = ref
+  while (i < lines.length) {
+    const line = lines[i] ?? ''
+
+    if (line.trim() === '') {
+      prevParagraphLike = false
+      i++
+      continue
+    }
+
+    if (FENCE.test(line)) {
+      const open = FENCE.exec(line)?.groups?.fence
+      i++
+      while (i < lines.length && (lines[i] ?? '') !== open) i++
+      if (i < lines.length) i++
+      prevParagraphLike = false
+      continue
+    }
+
+    if (INDENT.test(line)) {
+      i++
+      while (i < lines.length) {
+        const next = lines[i] ?? ''
+        if (next === '' || INDENT.test(next)) {
+          i++
+          continue
+        }
+        break
+      }
+      prevParagraphLike = false
+      continue
+    }
+
+    if (BLOCKQUOTE.test(line)) {
+      const quoted: string[] = []
+      while (i < lines.length) {
+        const group = getGroups<'blockquote'>(BLOCKQUOTE.exec(lines[i] ?? ''))
+        if (!group) break
+        quoted.push(group.text)
+        i++
+      }
+
+      Object.assign(refs, extractReferences(quoted))
+      prevParagraphLike = false
+      continue
+    }
+
+    const ref = readReferenceDefinition(lines, i)
+    if (ref) {
+      if (!prevParagraphLike) {
+        const id = normalizeRefId(ref.id)
+        if (!refs[id]) refs[id] = { href: ref.href, title: ref.title }
+      }
+
+      prevParagraphLike = false
+      i += ref.linesConsumed
+      continue
+    }
+
+    prevParagraphLike = !PARAGRAPH_BREAKS.test(line)
+    i++
   }
+
   return refs
 }
 
@@ -1858,9 +2299,16 @@ function renderToken(token: Token, opts: Opts): string {
     case 'text':
       return esc(token.value)
     case 'link':
+      const href = () => {
+        try {
+          return encodeURI(decodeURI(token.href))
+        } catch {
+          return encodeURI(token.href)
+        }
+      }
       const title = token.title ? ` title="${esc(token.title)}"` : ''
       const target = opts.targetBlank ? ' target="_blank" rel="noreferrer"' : ''
-      return `<a href="${encodeURI(token.href)}"${title}${target}>${render(token.children, opts)}</a>`
+      return `<a href="${href()}"${title}${target}>${render(token.children, opts)}</a>`
     case 'img':
       const titleAttr = token.title ? ` title="${esc(token.title)}"` : ''
       return `<img src="${esc(token.src)}" alt="${esc(token.alt)}"${titleAttr} />`
@@ -1873,7 +2321,6 @@ function renderToken(token: Token, opts: Opts): string {
     case 'code_block': {
       const { lang, value } = token
       const codeClass = lang ? ` class="language-${lang}"` : ''
-      // Codeblocks always end in new line
       return `<pre><code${codeClass}>${esc(value)}</code></pre>\n`
     }
     case 'list':
