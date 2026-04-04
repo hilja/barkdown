@@ -5,56 +5,42 @@ import { barkdown } from './index.js'
 
 const { testCases } = commonmarkTestSuite.latest
 
-const sections = [
-  'Tabs',
-  'Backslash escapes',
-  'Entity and numeric character references',
-  'Precedence',
-  'Thematic breaks', // Done
-  'ATX headings', // Done
-  'Setext headings',
-  'Indented code blocks',
-  'Fenced code blocks',
-  'HTML blocks',
-  'Link reference definitions',
-  'Paragraphs',
-  'Blank lines',
-  'Block quotes',
-  'List items',
-  'Lists', // Done
-  'Inlines',
-  'Code spans',
-  'Emphasis and strong emphasis',
-  'Links',
-  'Images',
-  'Autolinks',
-  'Raw HTML',
-  'Hard line breaks',
-  'Soft line breaks',
-  'Textual content',
-]
-
 const activeSections = [
   'Lists',
   'ATX headings',
   'Thematic breaks',
-  // 'Setext headings',
   'Paragraphs',
+  'Inlines',
+  'Emphasis and strong emphasis',
+  'Precedence',
+  'Textual content',
+  'Soft line breaks',
+  'Hard line breaks',
+  'Blank lines',
+  'Setext headings',
+  'Images',
+  'Code spans',
+  'Link reference definitions',
+  'Links',
+  'Autolinks',
+  'Tabs',
+
+  // Pretty broken:
+  // 'List items',
+  // 'Raw HTML',
+  // 'Indented code blocks',
+
+  // These cause an infinite loop:
+  // 'Fenced code blocks',
+  // 'Block quotes',
+  // 'Backslash escapes',
+  // 'HTML blocks',
+  // 'Entity and numeric character references',
 ]
 
-// const indentedCodeBlocks = testCases.filter(
-//   x => x.section === 'Indented code blocks'
-// )
+const tests = testCases.filter(x => activeSections.includes(x.section))
 
-// const listTests = [
-//   301, 302, 303, 304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316,
-//   317, 318, 319, 320, 321, 322, 323,
-// ]
-const lists = testCases.filter(
-  x => activeSections.includes(x.section) /*&& activeTests.includes(x.example)*/
-)
-
-it.each(lists)(
+it.each(tests)(
   '$section $example: $markdown',
   ({ markdown, html, section: _section }) => {
     const actual = barkdown(markdown)
