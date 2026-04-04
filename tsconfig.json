@@ -1,5 +1,5 @@
 {
-  "include": ["index.ts", "index.test.ts"],
+  "include": ["*.ts"],
   "exclude": ["**/node_modules", "dist/**"],
   // Ref: https://www.totaltypescript.com/tsconfig-cheat-sheet
   "compilerOptions": {
@@ -25,6 +25,6 @@
     "declaration": true,
     "target": "ES2024",
 
-    "types": ["vite/client"]
+    "types": ["vite/client", "vitest/importMeta"]
   }
 }
