@@ -135,6 +135,69 @@ type GroupMap = {
   strong: { text: string }
 }
 
+export class Scanner {
+  public pos: number
+  constructor(
+    public readonly text: string,
+    start = 0
+  ) {
+    this.pos = start
+  }
+
+  // --- core navigation ---
+  eof(): boolean {
+    return this.pos >= this.text.length
+  }
+  peek(offset = 0): string | undefined {
+    const i = this.pos + offset
+    return i >= 0 && i < this.text.length ? this.text.charAt(i) : undefined
+  }
+  advance(): string | undefined {
+    if (this.pos >= this.text.length) return undefined
+    return this.text.charAt(this.pos++)
+  }
+  advanceBy(n: number): void {
+    this.pos = Math.min(this.pos + n, this.text.length)
+  }
+
+  // --- conditional consumption ---
+  eat(char: string): boolean {
+    if (this.peek() === char) {
+      this.pos++
+      return true
+    }
+    return false
+  }
+  eatWhile(fn: (char: string) => boolean): number {
+    const start = this.pos
+    while (!this.eof()) {
+      const ch = this.text.charAt(this.pos)
+      if (!fn(ch)) break
+      this.pos++
+    }
+
+    return this.pos - start
+  }
+
+  // --- lookahead helpers ---
+  match(str: string): boolean {
+    if (this.pos + str.length > this.text.length) return false
+    return this.text.slice(this.pos, str.length) === str
+  }
+
+  // --- state management (very important for parsers) ---
+  mark(): number {
+    return this.pos
+  }
+  reset(pos: number): void {
+    this.pos = pos
+  }
+  // --- extraction helpers ---
+  slice(start: number, end = this.pos): string {
+    return this.text.slice(start, end)
+  }
+}
+
 // Line break placeholder
 const BREAK = '__BREAK__'
 const BREAK_SENTINEL = '\u001F'
@@ -924,6 +987,18 @@ function readEscape(text: string, start: number): BalancedResult | undefined {
     : undefined
 }
 
+function readEscapeScan(scanner: Scanner): { value: string } | undefined {
+  if (scanner.peek() !== '\\') return
+
+  const escaped = scanner.peek(1) // next char
+  if (escaped && ESCAPABLE.test(escaped)) {
+    scanner.advanceBy(2)
+    return { value: escaped }
+  }
+
+  return undefined
+}
+
 /**
  * Unescapes markdown escapes in a string
  */
@@ -1181,162 +1256,170 @@ function decodeHtmlEntities(val: string) {
       const code = Number.parseInt(body.slice(offset), radix)
       return Number.isNaN(code) ? match : String.fromCodePoint(code)
     }
-  )
+    return CHAR_MAP[body] ?? match
+  })
 }
 
-function skipLinkWhitespace(text: string, start: number) {
-  let i = start
+function skipLinkWhitespaceScan(scanner: Scanner): number | undefined {
   let sawLineEnding = false
 
-  while (i < text.length) {
-    const char = text[i]
+  while (!scanner.eof()) {
+    const char = scanner.peek()
+    if (char === undefined) break
 
     if (isInlineWhitespace(char)) {
-      i++
+      scanner.advance()
       continue
     }
-
     if (char === '\n') {
-      if (sawLineEnding) return undefined
+      if (sawLineEnding) return
       sawLineEnding = true
-      i++
+      scanner.advance()
       continue
     }
-
     break
   }
 
-  return i
+  return scanner.pos
 }
 
-function readLinkDestination(
-  text: string,
-  start: number
+function readLinkDestinationScan(
+  scanner: Scanner
 ): { end: number; href: string } | undefined {
-  if (text[start] === '<') {
-    let i = start + 1
+  const text = scanner.text
+  const start = scanner.pos
 
-    while (i < text.length) {
-      const escaped = readEscape(text, i)
-      if (escaped) {
-        i = escaped.end
-        continue
-      }
+  // --- Case 1: <...> form ---
+  if (scanner.peek() === '<') {
+    scanner.advance() // skip '<'
 
-      const char = text[i]
+    while (!scanner.eof()) {
+      const escaped = readEscapeScan(scanner)
+      if (escaped) continue
+
+      const char = scanner.peek()
       if (char === undefined || char === '\n' || char === '<') return
+
       if (char === '>') {
-        return {
-          href: text.slice(start + 1, i),
-          end: i + 1,
-        }
+        const end = scanner.pos + 1
+        const href = text.slice(start + 1, scanner.pos)
+        scanner.advance() // consume '>'
+
+        return { href, end }
       }
 
-      i++
+      scanner.advance()
     }
 
     return
   }
 
-  let i = start
+  // --- Case 2: bare destination ---
   let depth = 0
 
-  while (i < text.length) {
-    const escaped = readEscape(text, i)
-    if (escaped) {
-      i = escaped.end
-      continue
-    }
+  while (!scanner.eof()) {
+    const escaped = readEscapeScan(scanner)
+    if (escaped) continue
 
-    const char = text[i]
+    const char = scanner.peek()
     if (char === undefined || isInlineWhitespace(char) || char === '\n') {
       break
     }
 
-    // TODO: maybe use const pairs = { '(': ')' }
     if (char === '(') depth++
+
     if (char === ')') {
       if (depth === 0) break
       depth--
     }
 
-    i++
+    scanner.advance()
   }
 
-  if (i === start) return
+  if (scanner.pos === start) return
 
   return {
-    href: text.slice(start, i),
-    end: i,
+    href: text.slice(start, scanner.pos),
+    end: scanner.pos,
   }
 }
 
-function readLinkTitle(
-  text: string,
-  start: number
+function readLinkTitleScan(
+  scanner: Scanner
 ): { end: number; title: string } | undefined {
-  const open = text[start]
-  // TODO: maybe use `const pairs = { '(': ')' }`
-  const close = open === '(' ? ')' : open
+  const text = scanner.text
+  const start = scanner.pos
+  const open = scanner.peek()
+
   if (open !== '"' && open !== "'" && open !== '(') return
+  scanner.advance() // consume opener
 
-  let i = start + 1
+  const close = open === '(' ? ')' : open
 
-  while (i < text.length) {
-    const escaped = readEscape(text, i)
+  while (!scanner.eof()) {
+    const escaped = readEscape(text, scanner.pos)
     if (escaped) {
-      i = escaped.end
+      scanner.pos = escaped.end
       continue
     }
 
-    if (text[i] === '\n' && text[i + 1] === '\n') return
-    if (text[i] === close) {
-      return {
-        title: text.slice(start + 1, i),
-        end: i + 1,
-      }
+    const char = scanner.peek()
+    // blank line = abort
+    if (char === '\n' && text[scanner.pos + 1] === '\n') return
+
+    if (char === close) {
+      const end = scanner.pos + 1
+      const title = text.slice(start + 1, scanner.pos)
+
+      scanner.advance() // consume closer
+
+      return { title, end }
     }
 
-    i++
+    scanner.advance()
   }
 }
 
-function scanMdUrl(
+function scanMdUrlScan(
   values: string,
   start = 0
 ): (MdUrl & { end: number }) | undefined {
-  const destStart = skipLinkWhitespace(values, start)
-  if (destStart === undefined) return
+  const scanner = new Scanner(values, start)
 
-  const destination = readLinkDestination(values, destStart)
+  // skip leading whitespace
+  if (skipLinkWhitespaceScan(scanner) === undefined) return
+
+  // parse destination
+  const destination = readLinkDestinationScan(scanner)
   if (!destination) return
 
-  const titleStart = skipLinkWhitespace(values, destination.end)
-  if (titleStart === undefined) return
+  // skip whitespace before optional title
+  if (skipLinkWhitespaceScan(scanner) === undefined) return
 
-  let end = destination.end
   let title: string | undefined
 
-  if (titleStart < values.length) {
-    if (
-      titleStart === destination.end &&
-      isLinkTitleOpener(values[titleStart])
-    ) {
+  // optional title
+  if (!scanner.eof()) {
+    const next = scanner.peek()
+
+    // subtle CommonMark rule:
+    // no whitespace between destination and title opener is invalid
+    if (scanner.pos === destination.end && isLinkTitleOpener(next)) {
       return
     }
 
-    const parsedTitle = readLinkTitle(values, titleStart)
-    if (isLinkTitleOpener(values[titleStart])) {
+    if (isLinkTitleOpener(next)) {
+      const parsedTitle = readLinkTitleScan(scanner)
       if (!parsedTitle) return
+
       title = decodeHtmlEntities(unescapeMdEscapes(parsedTitle.title))
-      end = parsedTitle.end
     }
   }
 
   return {
     href: decodeHtmlEntities(unescapeMdEscapes(destination.href)),
     title,
-    end,
+    end: scanner.pos,
   }
 }
 
@@ -1345,7 +1428,7 @@ function scanMdUrl(
  * Href title combo string: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
  */
 function parseMdUrl(values: string): MdUrl | undefined {
-  const parsed = scanMdUrl(values)
+  const parsed = scanMdUrlScan(values)
   if (!parsed) return
 
   const tail = values.slice(parsed.end).trim()
@@ -1461,7 +1544,7 @@ function readReferenceDefinition(
 
   for (let i = 0; i < chunk.length; i++) {
     end += (chunk[i] ?? '').length
-    const parsed = scanMdUrl(text.slice(0, end), label.end + 1)
+    const parsed = scanMdUrlScan(text.slice(0, end), label.end + 1)
 
     if (parsed && text.slice(parsed.end, end).trim() === '') {
       best = {
@@ -2214,8 +2297,7 @@ function readListItem(
       break
     }
 
-    const lineIndent = getIndent(line)
-    if (lineIndent < contentIndent && !nextGroup) break
+    if (getIndent(line) < contentIndent && !nextGroup) break
 
     bodyLines.push(normalizeListContinuation(line, contentIndent, listIndent))
     i++
@@ -2422,9 +2504,8 @@ function renderToken(token: Token, opts: Opts): string {
     case 'code':
       return `<code>${esc(token.code)}</code>`
     case 'code_block': {
-      const { lang, value } = token
-      const codeClass = lang ? ` class="language-${lang}"` : ''
-      return `<pre><code${codeClass}>${esc(value)}</code></pre>\n`
+      const codeClass = token.lang ? ` class="language-${token.lang}"` : ''
+      return `<pre><code${codeClass}>${esc(token.value)}</code></pre>\n`
     }
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
