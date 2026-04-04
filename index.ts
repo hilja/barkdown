@@ -136,11 +136,11 @@ type GroupMap = {
 }
 
 export class Scanner {
+  public readonly text: string
   public pos: number
-  constructor(
-    public readonly text: string,
-    start = 0
-  ) {
+
+  constructor(text: string, start = 0) {
+    this.text = text
     this.pos = start
   }
 
