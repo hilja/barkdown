@@ -143,17 +143,12 @@ const LAZY_CONTINUATION = '\u001E'
 // Blocks
 const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
 const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
-const HR = /^ {0,3}(?<marker>-(?: *-){2,}|\*(?: *\*){2,}|_(?: *_){2,}) *$/
-const BLOCKQUOTE = /^>\s?(?<text>.*)$/
+const HR =
+  /^ {0,3}(?<marker>-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$/
+const BLOCKQUOTE = /^>(?<text>.*)$/
 const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
 const INDENT = /^(?<indent> {4}| {0,3}\t)/
 const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
-/**
- * Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
- * with hard-wrapped numerals, we allow only lists starting with 1 to interrupt
- * paragraphs"
- */
-const LIST_MARKER = /^(?:[-*+]|1(\.|\))) +/
 
 // Inline (y = sticky regex)
 const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
@@ -162,11 +157,79 @@ const EMAIL_AUTO_LINK =
   /^<(?<href>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
 
 // Utils
-const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const ORDERED_LIST_MARKER = /[0-9]+[.)]/
+/**
+ * Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
+ * with hard-wrapped numerals, we allow only lists starting with 1 to interrupt
+ * paragraphs"
+ */
+const PARAGRAPH_LIST_MARKER = /^(?:[-*+]|1(\.|\)))[ \t]+/
+const LIST_MARKER = /^(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)/
+const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 const SETEX_OPEN = /^ {0,3}(=+|-+)\s*$/
+const TAB_SIZE = 4
+
+function advanceColumn(column: number, char: string) {
+  return char === '\t' ? column + TAB_SIZE - (column % TAB_SIZE) : column + 1
+}
+
+function expandTabs(text: string, startColumn = 0) {
+  let out = ''
+  let column = startColumn
+
+  for (const char of text) {
+    if (char === '\t') {
+      const next = advanceColumn(column, char)
+      out += ' '.repeat(next - column)
+      column = next
+      continue
+    }
+
+    out += char
+    column = char === '\n' ? 0 : column + 1
+  }
+
+  return out
+}
+
+function consumeColumns(
+  line: string,
+  columns: number,
+  startColumn = 0,
+  detabRemainder = false
+) {
+  const target = startColumn + columns
+  let column = startColumn
+  let i = 0
+
+  while (i < line.length && column < target) {
+    const char = line[i]
+    if (char === ' ') {
+      column++
+      i++
+      continue
+    }
+
+    if (char === '\t') {
+      const next = advanceColumn(column, char)
+      if (next <= target) {
+        column = next
+        i++
+        continue
+      }
+
+      const rest = ' '.repeat(next - target) + line.slice(i + 1)
+      return detabRemainder ? expandTabs(rest, target) : rest
+    }
+
+    break
+  }
+
+  const rest = line.slice(i)
+  return detabRemainder ? expandTabs(rest, target) : rest
+}
 
 function isInlineWhitespace(char?: string) {
   return !!char && [' ', '\t'].includes(char)
@@ -178,12 +241,6 @@ function isQuoteDelimiter(char?: string): char is '"' | "'" {
 
 function isLinkTitleOpener(char?: string) {
   return !!char && ['"', "'", '('].includes(char)
-}
-
-function createListReg(reg: RegExp) {
-  return new RegExp(
-    `^(?<indent>\\s*)(?<marker>${reg.source})(?:(?<padding> +)(?<text>.*)|(?<text>))$`
-  )
 }
 
 const codeBlockRule: BlockRule<'codeBlock'> = {
@@ -253,11 +310,9 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
         open = false
         break
       }
-      // Trim the indentation
-      line = groups.indent ? line.replace(groups.indent, '') : line
-      // Same as join('\n')
-      const last = lines.length === i + 1
-      code += line + (last ? '' : '\n')
+      // Trim the indentation by visual columns so tabs are handled correctly
+      line = groups.indent ? consumeColumns(line, 4) : line
+      code += `${line}\n`
       linesConsumed++
     }
 
@@ -289,10 +344,19 @@ const blockquoteRule: BlockRule<'blockquote'> = {
 
     while (i < lines.length) {
       const line = lines[i] ?? ''
-      const group = getGroups<'blockquote'>(this.regex.exec(line))
+      const match = this.regex.exec(line)
+      const group = getGroups<'blockquote'>(match)
 
       if (group) {
-        quotedLines.push(group.text)
+        const rawText = group.text
+        const text =
+          rawText[0] === ' '
+            ? rawText.slice(1)
+            : rawText[0] === '\t'
+              ? expandTabs(consumeColumns(rawText, 1, 1), 2)
+              : rawText
+
+        quotedLines.push(text)
         i++
         continue
       }
@@ -305,7 +369,7 @@ const blockquoteRule: BlockRule<'blockquote'> = {
         !HR.test(line) &&
         !HTML_COMMENT.test(line) &&
         !INDENT.test(line) &&
-        !LIST_MARKER.test(line)
+        !PARAGRAPH_LIST_MARKER.test(line)
       ) {
         quotedLines.push(`${LAZY_CONTINUATION}${line}`)
         i++
@@ -385,9 +449,12 @@ const hrRule: BlockRule<'hr'> = {
 function listFactory(regexPart: RegExp): BlockRule<'listItem'> {
   return {
     name: 'list',
-    regex: createListReg(regexPart),
+    regex: regexPart,
     match(ctx) {
-      return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
+      if (ctx.line.trim() === '') return null
+
+      const item = getListItem(this.regex, ctx.line)
+      return item ? createMatch(ctx.line, item) : null
     },
     handler(_groups, { lines, index, refs }) {
       const [token, nextIndex] = parseList(lines, index, refs, this.regex)
@@ -420,7 +487,7 @@ const PARAGRAPH_BREAKS = new RegExp(
     FENCE.source,
     HR.source,
     HTML_COMMENT.source,
-    LIST_MARKER.source,
+    PARAGRAPH_LIST_MARKER.source,
   ].join('|')
 )
 
@@ -1985,7 +2052,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
  * start attribute `<ol start="3">`
  */
 function getListStartPosition(regex: RegExp, prev: string, marker: string) {
-  const prevGroup = getGroups<'listItem'>(regex.exec(prev))
+  const prevGroup = getListItem(regex, prev)
   const listIndex = Number.parseInt(marker, 10)
   const prevListIndex = prevGroup
     ? Number.parseInt(prevGroup.marker, 10)
@@ -2000,10 +2067,6 @@ function getListStartPosition(regex: RegExp, prev: string, marker: string) {
   return hasStart ? listIndex : undefined
 }
 
-function getListItem(regex: RegExp, line: string) {
-  return getGroups<'listItem'>(regex.exec(line))
-}
-
 function findNextNonBlankLine(lines: string[], start: number) {
   for (let i = start; i < lines.length; i++) {
     if ((lines[i] ?? '').trim() !== '') return i
@@ -2012,13 +2075,21 @@ function findNextNonBlankLine(lines: string[], start: number) {
 }
 
 function stripListIndent(line: string, indent: number) {
-  let i = 0
-  while (i < line.length && i < indent && /\s/.test(line[i] ?? '')) i++
-  return line.slice(i)
+  return consumeColumns(line, indent, 0, true)
 }
 
 function getIndent(line: string) {
-  return line.match(/^\s*/)?.[0].length ?? 0
+  let indent = 0
+  let i = 0
+
+  while (i < line.length) {
+    const char = line[i]
+    if (char !== ' ' && char !== '\t') break
+    indent = advanceColumn(indent, char)
+    i++
+  }
+
+  return indent
 }
 
 function normalizeListContinuation(
@@ -2037,8 +2108,32 @@ function isSameListIndent(indent: number, listIndent: number) {
   return indent >= listIndent && indent <= listIndent + 3
 }
 
-function hasLooseListItem(bodyLines: string[]) {
+function getListItem(regex: RegExp, line: string) {
+  const indent = line.match(/^[ \t]*/)?.[0] ?? ''
+  const markerMatch = new RegExp(`^(?:${regex.source})`).exec(
+    line.slice(indent.length)
+  )
+  if (!markerMatch) return null
+
+  const marker = markerMatch[0]
+  const rawText = line.slice(indent.length + marker.length)
+
+  if (rawText !== '' && !isInlineWhitespace(rawText[0])) return null
+
+  return {
+    indent,
+    marker,
+    padding: ' ',
+    text:
+      rawText === ''
+        ? ''
+        : consumeColumns(rawText, 1, getIndent(indent) + marker.length, true),
+  }
+}
+
+function hasLooseListItem(bodyLines: string[], children: Token[]) {
   let fence = ''
+  let sawBlank = false
 
   for (let i = 0; i < bodyLines.length; i++) {
     const line = bodyLines[i] ?? ''
@@ -2055,13 +2150,25 @@ function hasLooseListItem(bodyLines: string[]) {
 
     if (fence || line.trim() !== '') continue
 
+    sawBlank = true
+
     const next = findNextNonBlankLine(bodyLines, i + 1)
     if (next < 0) continue
 
-    if (!/^\s/.test(bodyLines[next] ?? '')) return true
+    let prev = i - 1
+    while (prev >= 0 && (bodyLines[prev] ?? '').trim() === '') prev--
+
+    const prevLine = (bodyLines[prev] ?? '').trimStart()
+    const nextLine = (bodyLines[next] ?? '').trimStart()
+
+    if (!LIST_MARKER.test(prevLine) && !LIST_MARKER.test(nextLine)) return true
   }
 
-  return false
+  return (
+    sawBlank &&
+    children[0]?.type === 'paragraph' &&
+    children.slice(1).some(child => child.type !== 'list')
+  )
 }
 
 function readListItem(
@@ -2072,9 +2179,9 @@ function readListItem(
 ) {
   const group = getListItem(regex, lines[start] ?? '')
   if (!group) return null
-  const { indent, marker, padding = '' } = group
+  const { indent, marker } = group
 
-  const contentIndent = indent.length + marker.length + padding.length
+  const contentIndent = getIndent(indent) + marker.length + 1
   const bodyLines = [group.text]
   let i = start + 1
 
@@ -2088,8 +2195,8 @@ function readListItem(
 
       if (
         nextGroup &&
-        isSameListIndent(nextGroup.indent.length, listIndent) &&
-        nextGroup.indent.length < contentIndent
+        isSameListIndent(getIndent(nextGroup.indent), listIndent) &&
+        getIndent(nextGroup.indent) < contentIndent
       ) {
         break
       }
@@ -2110,8 +2217,8 @@ function readListItem(
     const nextGroup = getListItem(regex, line)
     if (
       nextGroup &&
-      isSameListIndent(nextGroup.indent.length, listIndent) &&
-      nextGroup.indent.length < contentIndent
+      isSameListIndent(getIndent(nextGroup.indent), listIndent) &&
+      getIndent(nextGroup.indent) < contentIndent
     ) {
       break
     }
@@ -2133,7 +2240,7 @@ function parseList(
   regex: RegExp
 ): [ListToken, number] {
   const first = getListItem(regex, lines[start] ?? '')
-  const listIndent = first?.indent.length ?? 0
+  const listIndent = first ? getIndent(first.indent) : 0
   const root: ListToken = {
     type: 'list',
     ordered: ORDERED_LIST_MARKER.test(first?.marker ?? ''),
@@ -2152,7 +2259,7 @@ function parseList(
 
       if (
         !nextGroup ||
-        !isSameListIndent(nextGroup.indent.length, listIndent)
+        !isSameListIndent(getIndent(nextGroup.indent), listIndent)
       ) {
         break
       }
@@ -2163,13 +2270,15 @@ function parseList(
     }
 
     const item = readListItem(lines, i, regex, listIndent)
-    if (!item || !isSameListIndent(item.group.indent.length, listIndent)) break
+    if (!item || !isSameListIndent(getIndent(item.group.indent), listIndent)) {
+      break
+    }
 
     root.start =
       root.start ?? getListStartPosition(regex, prev, item.group.marker)
 
     const children = tokenizeBlocks(item.bodyLines, refs, {})
-    if (hasLooseListItem(item.bodyLines)) root.tight = false
+    if (hasLooseListItem(item.bodyLines, children)) root.tight = false
 
     root.items.push({ type: 'list_item', children })
 
