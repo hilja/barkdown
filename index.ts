@@ -102,7 +102,6 @@ type ParsedLinkMatch =
       labelEnd: number
       ref: string
     }
-
 type ParsedImageMatch =
   | {
       type: 'inline'
@@ -182,7 +181,46 @@ export class Scanner {
   // --- lookahead helpers ---
   match(str: string): boolean {
     if (this.pos + str.length > this.text.length) return false
-    return this.text.slice(this.pos, str.length) === str
+    return this.text.slice(this.pos, this.pos + str.length) === str
+  }
+  skipWhitespace(allowSingleLineEnding = false): number | undefined {
+    let sawLineEnding = false
+
+    while (!this.eof()) {
+      const char = this.peek()
+      if (char === undefined) break
+
+      if (char === '\n') {
+        if (!allowSingleLineEnding || sawLineEnding) return
+        sawLineEnding = true
+        this.advance()
+        continue
+      }
+
+      if (isInlineWhitespace(char)) {
+        this.advance()
+        continue
+      }
+
+      break
+    }
+
+    return this.pos
+  }
+  readUntil(fn: (char: string) => boolean, includeMatch = false): string {
+    const start = this.pos
+
+    while (!this.eof()) {
+      const char = this.peek()
+      if (char === undefined) break
+      if (fn(char)) {
+        if (includeMatch) this.advance()
+        break
+      }
+      this.advance()
+    }
+
+    return this.slice(start)
   }
 
   // --- state management (very important for parsers) ---
@@ -633,37 +671,44 @@ const BLOCK_RULES: BlockRule<any>[] = [
 const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
 
 function readHtmlToken(
-  text: string,
-  start: number
+  scanner: Scanner
 ): { end: number; token: HtmlToken } | undefined {
-  const match = readHtmlElement(text, start)
+  const start = scanner.mark()
+  const match = readHtmlElement(scanner)
   if (match) {
     return {
-      end: match.end,
+      end: scanner.pos,
       token: createHtmlToken(match.value),
     }
   }
 
-  const open = readHtmlOpenTag(text, start)
+  scanner.reset(start)
+
+  const open = readHtmlOpenTag(scanner)
   if (!open) return
 
   return {
-    end: open.end,
-    token: createHtmlToken(text.slice(start, open.end)),
+    end: scanner.pos,
+    token: createHtmlToken(scanner.text.slice(start, scanner.pos)),
   }
 }
 
 function readAutolink(
-  text: string,
-  start: number
+  scanner: Scanner
 ): { end: number; token: LinkToken } | undefined {
-  const slice = text.slice(start)
+  if (scanner.peek() !== '<') return
+
+  const slice = scanner.text.slice(scanner.pos)
   const match = AUTO_LINK.exec(slice) ?? EMAIL_AUTO_LINK.exec(slice)
   const href = match?.groups?.href
+  if (!href) return
 
-  return href
-    ? { end: start + match[0].length, token: createAutoLinkToken(href) }
-    : undefined
+  scanner.advanceBy(match[0].length)
+
+  return {
+    end: scanner.pos,
+    token: createAutoLinkToken(href),
+  }
 }
 
 const strikeRule: InlineRule<'strike'> = {
@@ -695,15 +740,18 @@ function isPunctuationChar(char?: string) {
   return !!char && /[\p{P}\p{S}]/u.test(char)
 }
 
-function readDelimiterRun(text: string, start: number) {
-  const char = text[start]
+function readDelimiterRun(scanner: Scanner) {
+  const text = scanner.text
+  const start = scanner.mark()
+  const char = scanner.peek()
   if (char !== '*' && char !== '_') return
 
-  let end = start
-  while (text[end] === char) end++
+  scanner.advance()
+  while (scanner.peek() === char) scanner.advance()
 
+  const end = scanner.pos
   const before = text[start - 1]
-  const after = text[end]
+  const after = scanner.peek()
   const beforeWhitespace = isWhitespaceChar(before)
   const afterWhitespace = isWhitespaceChar(after)
   const beforePunctuation = isPunctuationChar(before)
@@ -770,16 +818,18 @@ function canPairDelimiters(opener: DelimiterRun, closer: DelimiterRun) {
 }
 
 function processEmphasis(tokens: Token[], delimiters: DelimiterRun[]) {
-  let changed = true
+  // oxlint-disable-next-line typescript/no-unnecessary-condition
+  while (true) {
+    delimiters = delimiters.filter(
+      delimiter =>
+        delimiter.length > 0 && (delimiter.canOpen || delimiter.canClose)
+    )
 
-  while (changed) {
-    changed = false
+    let changed = false
 
     for (let i = 0; i < delimiters.length; i++) {
       const closer = delimiters[i]
-      if (!closer || !closer.canClose || closer.length === 0) continue
-
-      let matched = false
+      if (!closer || !closer.canClose) continue
 
       for (let j = i - 1; j >= 0; j--) {
         const opener = delimiters[j]
@@ -814,27 +864,27 @@ function processEmphasis(tokens: Token[], delimiters: DelimiterRun[]) {
           closerIndex - openerIndex + 1,
           ...replacement
         )
-        delimiters = delimiters.filter(delimiter => delimiter.length > 0)
         changed = true
-        matched = true
         break
       }
 
-      if (matched) break
+      if (changed) break
     }
-  }
 
-  return normalizeInlineTokens(tokens)
+    if (!changed) return normalizeInlineTokens(tokens)
+  }
 }
 
 function readBacktickRun(
-  text: string,
-  start: number
+  scanner: Scanner
 ): { end: number; ticks: number } | undefined {
-  if (text[start] !== '`') return
-  let end = start
-  while (text[end] === '`') end++
-  return { end, ticks: end - start }
+  const start = scanner.mark()
+  if (scanner.peek() !== '`') return
+
+  scanner.advance()
+  while (scanner.peek() === '`') scanner.advance()
+
+  return { end: scanner.pos, ticks: scanner.pos - start }
 }
 
 function normalizeCodeSpan({
@@ -869,63 +919,67 @@ function normalizeCodeSpan({
 }
 
 function readCodeSpan(
-  text: string,
-  start: number
+  scanner: Scanner
 ): { end: number; code: string } | undefined {
-  const open = readBacktickRun(text, start)
+  const text = scanner.text
+  const start = scanner.mark()
+  const open = readBacktickRun(scanner)
   if (!open) return
 
-  let cursor = open.end
-
-  while (cursor < text.length) {
-    const close = readBacktickRun(text, cursor)
+  while (!scanner.eof()) {
+    const closeStart = scanner.mark()
+    const close = readBacktickRun(scanner)
     if (!close) {
-      cursor++
+      scanner.advance()
       continue
     }
 
     if (close.ticks === open.ticks) {
       return {
-        end: close.end,
+        end: scanner.pos,
         code: normalizeCodeSpan({
-          raw: text.slice(open.end, cursor),
+          raw: text.slice(open.end, closeStart),
           ticks: open.ticks,
           before: text[start - 1],
-          after: text[close.end],
+          after: scanner.peek(),
         }),
       }
     }
-
-    cursor = close.end
   }
 
+  scanner.reset(start)
   return undefined
 }
 
-function trimInlineSegment(text: string): string {
+function trimInlineSegment(scanner: Scanner): string {
   let out = ''
-  let cursor = 0
   let lineStart = true
 
-  while (cursor < text.length) {
+  while (!scanner.eof()) {
     if (lineStart) {
-      if (text[cursor] === LAZY_CONTINUATION) cursor++
-      while (isInlineWhitespace(text[cursor])) cursor++
+      if (scanner.peek() === LAZY_CONTINUATION) scanner.advance()
+      // oxlint-disable-next-line typescript/no-unnecessary-condition
+      while (true) {
+        const char = scanner.peek()
+        if (char === undefined || !isInlineWhitespace(char)) break
+        scanner.advance()
+      }
     }
 
-    const code = text[cursor] === '`' ? readCodeSpan(text, cursor) : undefined
+    const codeStart = scanner.mark()
+    const code = scanner.peek() === '`' ? readCodeSpan(scanner) : undefined
     if (code) {
-      out += text.slice(cursor, code.end)
-      cursor = code.end
+      out += scanner.text.slice(codeStart, scanner.pos)
       lineStart = false
       continue
     }
 
-    const char = text[cursor]
+    scanner.reset(codeStart)
+
+    const char = scanner.advance()
     if (char === undefined) break
 
     if (char !== LAZY_CONTINUATION) out += char
-    cursor++
     lineStart = char === '\n'
   }
 
@@ -933,35 +987,41 @@ function trimInlineSegment(text: string): string {
 }
 
 function hasLaterCodeSpan(text: string, start: number): boolean {
-  let cursor = start
+  const scanner = new Scanner(text, start)
 
-  while (cursor < text.length) {
-    if (readCodeSpan(text, cursor)) return true
-    const ticks = readBacktickRun(text, cursor)
-    cursor = ticks ? ticks.end : cursor + 1
+  while (!scanner.eof()) {
+    const codeStart = scanner.mark()
+    const code = readCodeSpan(scanner)
+    if (code) return true
+
+    scanner.reset(codeStart)
+
+    const ticks = readBacktickRun(scanner)
+    if (ticks) continue
+
+    scanner.advance()
   }
 
   return false
 }
 
-function endsInsideCodeSpan(text: string): boolean {
-  let cursor = 0
+function endsInsideCodeSpan(scanner: Scanner): boolean {
+  const text = scanner.text
 
-  while (cursor < text.length) {
-    const code = readCodeSpan(text, cursor)
-    if (code) {
-      cursor = code.end
-      continue
-    }
+  while (!scanner.eof()) {
+    const codeStart = scanner.mark()
+    const code = readCodeSpan(scanner)
+    if (code) continue
 
-    const ticks = readBacktickRun(text, cursor)
+    scanner.reset(codeStart)
+
+    const ticks = readBacktickRun(scanner)
     if (!ticks) {
-      cursor++
+      scanner.advance()
       continue
     }
 
-    if (!hasLaterCodeSpan(text, ticks.end)) return true
-    cursor = ticks.end
+    if (!hasLaterCodeSpan(text, scanner.pos)) return true
   }
 
   return false
@@ -978,16 +1038,7 @@ function createMatch<K extends keyof GroupMap>(
   }) as unknown as RegExpExecArray
 }
 
-function readEscape(text: string, start: number): BalancedResult | undefined {
-  if (text[start] !== '\\') return
-  // This is the escaped char, i.e. in `//[` it would be `[`
-  const escaped = text[start + 1]
-  return escaped && ESCAPABLE.test(escaped)
-    ? { value: escaped, end: start + 2 }
-    : undefined
-}
-
-function readEscapeScan(scanner: Scanner): { value: string } | undefined {
+function readEscape(scanner: Scanner): { value: string } | undefined {
   if (scanner.peek() !== '\\') return
 
   const escaped = scanner.peek(1) // next char
@@ -1004,12 +1055,17 @@ function readEscapeScan(scanner: Scanner): { value: string } | undefined {
  */
 function unescapeMdEscapes(text: string): string {
   let out = ''
-  for (let i = 0; i < text.length; i++) {
-    const escaped = readEscape(text, i)
+  const scanner = new Scanner(text)
+
+  while (!scanner.eof()) {
+    const escaped = readEscape(scanner)
     if (escaped) {
       out += escaped.value
-      i = escaped.end - 1
-    } else out += text[i]!
+      continue
+    }
+
+    const char = scanner.advance()
+    if (char !== undefined) out += char
   }
 
   return out
@@ -1202,35 +1258,38 @@ function createTextToken(value: string): TextToken {
  * `close` characters, handling nested occurrences of `open` and `close`
  * gracefully
  */
+
 function readBalanced(
-  text: string,
-  start: number,
+  scanner: Scanner,
   open: string,
   close: string
 ): BalancedResult | undefined {
-  if (text[start] !== open) return
+  const start = scanner.mark()
+  if (scanner.peek() !== open) return
+
   let depth = 0
 
-  for (let i = start; i < text.length; i++) {
-    // Links can have escapes in them
-    const escaped = readEscape(text, i)
-    if (escaped) {
-      i = escaped.end - 1
-      continue
-    }
+  while (!scanner.eof()) {
+    const escaped = readEscape(scanner)
+    if (escaped) continue
 
-    const char = text[i]
+    const char = scanner.peek()
+    if (char === undefined) break
+
     if (char === open) depth++
     else if (char === close) depth--
 
+    scanner.advance()
+
     if (depth === 0) {
       return {
-        value: text.slice(start + 1, i),
-        end: i + 1,
+        value: scanner.text.slice(start + 1, scanner.pos - 1),
+        end: scanner.pos,
       }
     }
   }
 
+  scanner.reset(start)
   return undefined
 }
 
@@ -1260,30 +1319,11 @@ function decodeHtmlEntities(val: string) {
   })
 }
 
-function skipLinkWhitespaceScan(scanner: Scanner): number | undefined {
-  let sawLineEnding = false
-
-  while (!scanner.eof()) {
-    const char = scanner.peek()
-    if (char === undefined) break
-
-    if (isInlineWhitespace(char)) {
-      scanner.advance()
-      continue
-    }
-    if (char === '\n') {
-      if (sawLineEnding) return
-      sawLineEnding = true
-      scanner.advance()
-      continue
-    }
-    break
-  }
-
-  return scanner.pos
+function skipLinkWhitespace(scanner: Scanner): number | undefined {
+  return scanner.skipWhitespace(true)
 }
 
-function readLinkDestinationScan(
+function readLinkDestination(
   scanner: Scanner
 ): { end: number; href: string } | undefined {
   const text = scanner.text
@@ -1294,7 +1334,7 @@ function readLinkDestinationScan(
     scanner.advance() // skip '<'
 
     while (!scanner.eof()) {
-      const escaped = readEscapeScan(scanner)
+      const escaped = readEscape(scanner)
       if (escaped) continue
 
       const char = scanner.peek()
@@ -1318,7 +1358,7 @@ function readLinkDestinationScan(
   let depth = 0
 
   while (!scanner.eof()) {
-    const escaped = readEscapeScan(scanner)
+    const escaped = readEscape(scanner)
     if (escaped) continue
 
     const char = scanner.peek()
@@ -1344,7 +1384,7 @@ function readLinkDestinationScan(
   }
 }
 
-function readLinkTitleScan(
+function readLinkTitle(
   scanner: Scanner
 ): { end: number; title: string } | undefined {
   const text = scanner.text
@@ -1357,11 +1397,8 @@ function readLinkTitleScan(
   const close = open === '(' ? ')' : open
 
   while (!scanner.eof()) {
-    const escaped = readEscape(text, scanner.pos)
-    if (escaped) {
-      scanner.pos = escaped.end
-      continue
-    }
+    const escaped = readEscape(scanner)
+    if (escaped) continue
 
     const char = scanner.peek()
     // blank line = abort
@@ -1380,21 +1417,21 @@ function readLinkTitleScan(
   }
 }
 
-function scanMdUrlScan(
+function scanMdUrl(
   values: string,
   start = 0
 ): (MdUrl & { end: number }) | undefined {
   const scanner = new Scanner(values, start)
 
   // skip leading whitespace
-  if (skipLinkWhitespaceScan(scanner) === undefined) return
+  if (skipLinkWhitespace(scanner) === undefined) return
 
   // parse destination
-  const destination = readLinkDestinationScan(scanner)
+  const destination = readLinkDestination(scanner)
   if (!destination) return
 
   // skip whitespace before optional title
-  if (skipLinkWhitespaceScan(scanner) === undefined) return
+  if (skipLinkWhitespace(scanner) === undefined) return
 
   let title: string | undefined
 
@@ -1409,7 +1446,7 @@ function scanMdUrlScan(
     }
 
     if (isLinkTitleOpener(next)) {
-      const parsedTitle = readLinkTitleScan(scanner)
+      const parsedTitle = readLinkTitle(scanner)
       if (!parsedTitle) return
 
       title = decodeHtmlEntities(unescapeMdEscapes(parsedTitle.title))
@@ -1428,7 +1465,7 @@ function scanMdUrlScan(
  * Href title combo string: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
  */
 function parseMdUrl(values: string): MdUrl | undefined {
-  const parsed = scanMdUrlScan(values)
+  const parsed = scanMdUrl(values)
   if (!parsed) return
 
   const tail = values.slice(parsed.end).trim()
@@ -1441,73 +1478,79 @@ function parseMdUrl(values: string): MdUrl | undefined {
 }
 
 function parseInlineLink(
-  text: string,
-  start: number
+  scanner: Scanner
 ): (MdUrl & { end: number }) | undefined {
-  if (text[start] !== '(') return
+  const start = scanner.mark()
+  if (scanner.peek() !== '(') return
 
-  let i = start + 1
+  scanner.advance()
+
   let angle = false
   let quote: '"' | "'" | '' = ''
   let depth = 0
 
-  while (i < text.length) {
-    const escaped = readEscape(text, i)
-    if (escaped) {
-      i = escaped.end
-      continue
-    }
+  while (!scanner.eof()) {
+    const escaped = readEscape(scanner)
+    if (escaped) continue
 
-    const char = text[i]
+    const char = scanner.peek()
     if (char === undefined) break
 
     if (quote) {
       if (char === quote) quote = ''
-      i++
+      scanner.advance()
       continue
     }
 
     if (angle) {
       if (char === '>') angle = false
-      i++
+      scanner.advance()
       continue
     }
 
     if (char === '<') {
       angle = true
-      i++
+      scanner.advance()
       continue
     }
 
     if (isQuoteDelimiter(char)) {
-      quote = char
-      i++
+      quote = char as '"' | "'"
+      scanner.advance()
       continue
     }
 
     if (char === '(') {
       depth++
-      i++
+      scanner.advance()
       continue
     }
 
     if (char === ')') {
       if (depth === 0) {
-        const raw = text.slice(start + 1, i)
-        if (raw.trim() === '') return { end: i + 1, href: '' }
+        const raw = scanner.text.slice(start + 1, scanner.pos)
+        scanner.advance()
+
+        if (raw.trim() === '') return { end: scanner.pos, href: '' }
 
         const url = parseMdUrl(raw)
-        return url
-          ? { end: i + 1, title: url.title, href: url.href }
-          : undefined
+        if (!url) {
+          scanner.reset(start)
+          return undefined
+        }
+
+        return { end: scanner.pos, title: url.title, href: url.href }
       }
 
       depth--
+      scanner.advance()
+      continue
     }
 
-    i++
+    scanner.advance()
   }
 
+  scanner.reset(start)
   return undefined
 }
 
@@ -1526,25 +1569,28 @@ function readReferenceDefinition(
   }
 
   const text = chunk.join('\n')
-  let cursor = 0
-  while (cursor < 3 && text[cursor] === ' ') cursor++
+  const scanner = new Scanner(text)
 
-  const label = readBalanced(text, cursor, '[', ']')
+  while (scanner.pos < 3 && scanner.peek() === ' ') scanner.advance()
+
+  const label = readBalanced(scanner, '[', ']')
   if (
     !label ||
-    text[label.end] !== ':' ||
+    scanner.peek() !== ':' ||
     label.value.trim() === '' ||
     hasUnescapedBracket(label.value)
   ) {
     return
   }
 
+  scanner.advance()
+
   let best: ({ id: string; linesConsumed: number } & MdUrl) | undefined
   let end = 0
 
   for (let i = 0; i < chunk.length; i++) {
     end += (chunk[i] ?? '').length
-    const parsed = scanMdUrlScan(text.slice(0, end), label.end + 1)
+    const parsed = scanMdUrl(text.slice(0, end), scanner.pos)
 
     if (parsed && text.slice(parsed.end, end).trim() === '') {
       best = {
@@ -1561,75 +1607,103 @@ function readReferenceDefinition(
   return best
 }
 
-function parseImageAt(
-  text: string,
-  start: number
-): ParsedImageMatch | undefined {
-  if (text[start] !== '!' || text[start + 1] !== '[') return
+function parseImageAt(scanner: Scanner): ParsedImageMatch | undefined {
+  const start = scanner.mark()
+  if (scanner.peek() !== '!' || scanner.peek(1) !== '[') return
 
-  const label = readBalanced(text, start + 1, '[', ']')
-  if (!label) return
+  scanner.advance()
 
-  if (text[label.end] === '(') {
-    const image = parseInlineLink(text, label.end)
-    if (!image) return
+  const label = readBalanced(scanner, '[', ']')
+  if (!label) {
+    scanner.reset(start)
+    return
+  }
+
+  if (scanner.peek() === '(') {
+    const image = parseInlineLink(scanner)
+    if (!image) {
+      scanner.reset(start)
+      return
+    }
+
     return {
       type: 'inline',
       alt: label.value,
       src: image.href,
       title: image.title,
-      end: image.end,
+      end: scanner.pos,
     }
   }
 
-  if (label.value.includes('[') || label.value.includes(']')) return
+  if (label.value.includes('[') || label.value.includes(']')) {
+    scanner.reset(start)
+    return
+  }
 
   const out: ParsedImageMatch = {
     type: 'reference',
     alt: label.value,
     ref: label.value,
-    end: label.end,
+    end: scanner.pos,
   }
 
-  if (text[label.end] === '[') {
-    const ref = readBalanced(text, label.end, '[', ']')
-    if (ref) Object.assign(out, { ref: ref.value || label.value, end: ref.end })
+  if (scanner.peek() === '[') {
+    const ref = readBalanced(scanner, '[', ']')
+    if (ref)
+      Object.assign(out, { ref: ref.value || label.value, end: scanner.pos })
   }
 
   return out
 }
 
 function hasUnescapedBracket(text: string) {
-  for (let i = 0; i < text.length; i++) {
-    const escaped = readEscape(text, i)
-    if (escaped) {
-      i = escaped.end - 1
-      continue
-    }
+  return hasUnescapedBracketScan(new Scanner(text))
+}
 
-    if (text[i] === '[' || text[i] === ']') return true
+function hasUnescapedBracketScan(scanner: Scanner) {
+  while (!scanner.eof()) {
+    const escaped = readEscape(scanner)
+    if (escaped) continue
+
+    const char = scanner.advance()
+    if (char === '[' || char === ']') return true
   }
 
   return false
 }
 
 function hasNestedLinkLabel(text: string) {
-  if (endsInsideCodeSpan(text) || endsInsideHtmlTag(text)) return true
+  return hasNestedLinkLabelScan(new Scanner(text))
+}
+
+function hasNestedLinkLabelScan(scanner: Scanner) {
+  const text = scanner.text
+
+  if (
+    endsInsideCodeSpan(new Scanner(text)) ||
+    endsInsideHtmlTag(new Scanner(text))
+  )
+    return true
   if (/<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*$/u.test(text)) return true
 
-  for (let i = 0; i < text.length; i++) {
-    const escaped = readEscape(text, i)
-    if (escaped) {
-      i = escaped.end - 1
+  while (!scanner.eof()) {
+    const start = scanner.mark()
+    const escaped = readEscape(scanner)
+    if (escaped) continue
+
+    if (scanner.peek() !== '[' || text[start - 1] === '!') {
+      scanner.advance()
       continue
     }
 
-    if (text[i] !== '[' || text[i - 1] === '!') continue
+    const nested = readBalanced(scanner, '[', ']')
+    if (!nested) {
+      scanner.reset(start)
+      scanner.advance()
+      continue
+    }
 
-    const nested = readBalanced(text, i, '[', ']')
-    if (!nested) continue
-
-    if (text[nested.end] === '(' || text[nested.end] === '[') {
+    if (scanner.peek() === '(' || scanner.peek() === '[') {
       return true
     }
   }
@@ -1637,31 +1711,44 @@ function hasNestedLinkLabel(text: string) {
   return false
 }
 
-function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
-  if (text[start] !== '[') return
+function parseLinkAt(scanner: Scanner): ParsedLinkMatch | undefined {
+  const start = scanner.mark()
+  if (scanner.peek() !== '[') return
 
-  const label = readBalanced(text, start, '[', ']')
-  if (!label) return
-  if (text[label.end] === ':') return
+  const label = readBalanced(scanner, '[', ']')
+  if (!label) {
+    scanner.reset(start)
+    return
+  }
+  if (scanner.peek() === ':') {
+    scanner.reset(start)
+    return
+  }
 
   // Normal links: [link](#bar)
   // Note that `label.value` can be an img: `[![](foo.png)](#foo)`
-  if (text[label.end] === '(') {
-    if (hasNestedLinkLabel(label.value)) return
+  if (scanner.peek() === '(') {
+    if (hasNestedLinkLabel(label.value)) {
+      scanner.reset(start)
+      return
+    }
 
-    const link = parseInlineLink(text, label.end)
+    const link = parseInlineLink(scanner)
     if (link) {
       return {
         type: 'inline',
         label: label.value,
         href: link.href,
         title: link.title,
-        end: link.end,
+        end: scanner.pos,
       }
     }
   }
 
-  if (label.value.trim() === '' || hasNestedLinkLabel(label.value)) return
+  if (label.value.trim() === '' || hasNestedLinkLabel(label.value)) {
+    scanner.reset(start)
+    return
+  }
 
   // Ref links without reference: [foo]
   const out: ParsedLinkMatch = {
@@ -1669,15 +1756,18 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
     label: label.value,
     labelEnd: label.end,
     ref: label.value,
-    end: label.end,
+    end: scanner.pos,
   }
 
   // Ref links with a reference: [foo][bar]
-  if (text[label.end] === '[') {
-    const ref = readBalanced(text, label.end, '[', ']')
+  if (scanner.peek() === '[') {
+    const ref = readBalanced(scanner, '[', ']')
     if (ref) {
-      if (hasUnescapedBracket(ref.value)) return
-      Object.assign(out, { ref: ref.value || label.value, end: ref.end })
+      if (hasUnescapedBracket(ref.value)) {
+        scanner.reset(start)
+        return
+      }
+      Object.assign(out, { ref: ref.value || label.value, end: scanner.pos })
     }
   }
 
@@ -1685,102 +1775,129 @@ function parseLinkAt(text: string, start: number): ParsedLinkMatch | undefined {
 }
 
 function readHtmlOpenTag(
-  text: string,
-  start: number
+  scanner: Scanner
 ): { end: number; tag: string } | undefined {
-  if (text[start] !== '<') return
+  const start = scanner.mark()
+  if (scanner.peek() !== '<') return
 
-  const first = text[start + 1]
-  if (!first || !/[A-Za-z]/.test(first)) return
+  scanner.advance()
 
-  let i = start + 2
-  while (i < text.length && /[0-9A-Za-z-]/.test(text[i]!)) i++
+  const first = scanner.peek()
+  if (!first || !/[A-Za-z]/.test(first)) {
+    scanner.reset(start)
+    return
+  }
 
-  const tag = text.slice(start + 1, i)
-  const next = text[i]
-  if (next && next !== '>' && next !== '/' && !/\s/.test(next)) return
+  scanner.advance()
+  while (/[0-9A-Za-z-]/.test(scanner.peek() ?? '')) scanner.advance()
+
+  const tag = scanner.text.slice(start + 1, scanner.pos)
+  const next = scanner.peek()
+  if (next && next !== '>' && next !== '/' && !/\s/.test(next)) {
+    scanner.reset(start)
+    return
+  }
 
   let quote: '"' | "'" | '' = ''
 
-  while (i < text.length) {
-    const char = text[i]!
+  while (!scanner.eof()) {
+    const char = scanner.peek()
+    if (char === undefined) break
 
     if (quote) {
       if (char === quote) quote = ''
-      i++
+      scanner.advance()
       continue
     }
 
     if (isQuoteDelimiter(char)) {
-      quote = char
-      i++
+      quote = char as '"' | "'"
+      scanner.advance()
       continue
     }
 
     if (char === '>') {
-      return { tag, end: i + 1 }
+      scanner.advance()
+      return { tag, end: scanner.pos }
     }
 
-    i++
+    scanner.advance()
   }
 
+  scanner.reset(start)
   return undefined
 }
 
-function readHtmlCloseTag(
-  text: string,
-  start: number,
-  tag: string
-): number | undefined {
-  if (text[start] !== '<' || text[start + 1] !== '/') return
+function readHtmlCloseTag(scanner: Scanner, tag: string): number | undefined {
+  const start = scanner.mark()
+  if (scanner.peek() !== '<' || scanner.peek(1) !== '/') return
 
-  const nameStart = start + 2
-  const nameEnd = nameStart + tag.length
-  if (text.slice(nameStart, nameEnd) !== tag) return
+  scanner.advanceBy(2)
 
-  const next = text[nameEnd]
-  if (next && /[0-9A-Za-z-]/.test(next)) return
+  if (scanner.text.slice(scanner.pos, scanner.pos + tag.length) !== tag) {
+    scanner.reset(start)
+    return
+  }
 
-  let i = nameEnd
-  while (i < text.length && /\s/.test(text[i]!)) i++
+  scanner.advanceBy(tag.length)
 
-  return text[i] === '>' ? i + 1 : undefined
+  const next = scanner.peek()
+  if (next && /[0-9A-Za-z-]/.test(next)) {
+    scanner.reset(start)
+    return
+  }
+
+  while (/\s/.test(scanner.peek() ?? '')) scanner.advance()
+
+  if (scanner.peek() !== '>') {
+    scanner.reset(start)
+    return
+  }
+
+  scanner.advance()
+  return scanner.pos
 }
 
-function readHtmlElement(
-  text: string,
-  start: number
-): BalancedResult | undefined {
-  const open = readHtmlOpenTag(text, start)
+function readHtmlElement(scanner: Scanner): BalancedResult | undefined {
+  const start = scanner.mark()
+  const open = readHtmlOpenTag(scanner)
   if (!open) return
 
   let depth = 1
-  let cursor = open.end
 
-  while (cursor < text.length) {
-    const closeEnd = readHtmlCloseTag(text, cursor, open.tag)
+  while (!scanner.eof()) {
+    const cursor = scanner.mark()
+
+    const closeEnd = readHtmlCloseTag(scanner, open.tag)
     if (closeEnd) {
       depth--
-      cursor = closeEnd
       if (depth === 0) {
-        return { value: text.slice(start, cursor), end: cursor }
+        return {
+          value: scanner.text.slice(start, scanner.pos),
+          end: scanner.pos,
+        }
       }
       continue
     }
 
-    const nested = readHtmlOpenTag(text, cursor)
+    scanner.reset(cursor)
+
+    const nested = readHtmlOpenTag(scanner)
     if (nested?.tag === open.tag) {
       depth++
-      cursor = nested.end
       continue
     }
-    cursor++
+
+    scanner.reset(cursor)
+    scanner.advance()
   }
 
+  scanner.reset(start)
   return undefined
 }
 
-function endsInsideHtmlTag(text: string) {
+function endsInsideHtmlTag(scanner: Scanner) {
+  const text = scanner.text
   const lastOpen = text.lastIndexOf('<')
   const lastClose = text.lastIndexOf('>')
 
@@ -1865,8 +1982,10 @@ function tokenizeInlineWithBreaks(
     // literal.
     const followsHardBreak = pendingBreaks > 0
     const continuesLine = pendingBreaks === 0 && (seen || segment !== '')
-    const insideCodeSpan = continuesLine && endsInsideCodeSpan(segment)
-    const insideHtmlTag = continuesLine && endsInsideHtmlTag(segment)
+    const insideCodeSpan =
+      continuesLine && endsInsideCodeSpan(new Scanner(segment))
+    const insideHtmlTag =
+      continuesLine && endsInsideHtmlTag(new Scanner(segment))
 
     let codeSpanText = segment
     if (continuesLine) codeSpanText += '\n'
@@ -1876,13 +1995,13 @@ function tokenizeInlineWithBreaks(
     const hasFollowingContent = nextLine.trim() !== ''
     const hasHardBreak =
       hasFollowingContent &&
-      !endsInsideHtmlTag(codeSpanText) &&
-      !endsInsideCodeSpan(codeSpanText) &&
+      !endsInsideHtmlTag(new Scanner(codeSpanText)) &&
+      !endsInsideCodeSpan(new Scanner(codeSpanText)) &&
       HARD_BREAK.test(line)
     const cleanLine = hasHardBreak ? line.replace(HARD_BREAK, '').trim() : line
     const normalizedLine =
       followsHardBreak && !insideCodeSpan && !insideHtmlTag
-        ? trimInlineSegment(line)
+        ? trimInlineSegment(new Scanner(line))
         : line
 
     if (pendingBreaks > 0) {
@@ -1906,7 +2025,9 @@ function tokenizeInlineWithBreaks(
     if (hasHardBreak) pendingBreaks++
   }
 
-  const text = preserveSoftBreaks ? trimInlineSegment(segment) : segment
+  const text = preserveSoftBreaks
+    ? trimInlineSegment(new Scanner(segment))
+    : segment
   return expandBreakTokens(tokenizeInline(text, refs))
 }
 
@@ -1945,84 +2066,80 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
 function tokenizeInline(text: string, refs: Refs): Token[] {
   const tokens: Token[] = []
   const delimiters: DelimiterRun[] = []
-  let cursor = 0
+  const scanner = new Scanner(text)
 
-  while (cursor < text.length) {
+  while (!scanner.eof()) {
+    const start = scanner.pos
     let matched = false
 
     // Handle escapes
-    const escaped = readEscape(text, cursor)
+    const escaped = readEscape(scanner)
     if (escaped) {
       tokens.push(createTextToken(escaped.value))
-      cursor = escaped.end
       continue
     }
 
     // Handle HTML and auto-links
-    if (text[cursor] === '<') {
-      const autolink = readAutolink(text, cursor)
+    if (scanner.peek() === '<') {
+      const autolink = readAutolink(scanner)
       if (autolink) {
         tokens.push(autolink.token)
-        cursor = autolink.end
         continue
       }
 
-      const html = readHtmlToken(text, cursor)
+      const html = readHtmlToken(scanner)
       if (html) {
         tokens.push(html.token)
-        cursor = html.end
         continue
       }
     }
 
     // Handle code spans
-    if (text[cursor] === '`') {
-      const code = readCodeSpan(text, cursor)
+    if (scanner.peek() === '`') {
+      const codeStart = scanner.mark()
+      const code = readCodeSpan(scanner)
       if (code) {
         tokens.push({ type: 'code', code: code.code })
-        cursor = code.end
         continue
       }
 
-      let end = cursor
-      while (text[end] === '`') end++
-
-      tokens.push(createTextToken(text.slice(cursor, end)))
-      cursor = end
-      continue
+      scanner.reset(codeStart)
+      const ticks = readBacktickRun(scanner)
+      if (ticks) {
+        tokens.push(createTextToken(text.slice(codeStart, scanner.pos)))
+        continue
+      }
     }
 
     // Handle emphasis delimiters
-    if (text[cursor] === '*' || text[cursor] === '_') {
-      const run = readDelimiterRun(text, cursor)
+    if (scanner.peek() === '*' || scanner.peek() === '_') {
+      const run = readDelimiterRun(scanner)
       if (run) {
         tokens.push(run.delimiter.token)
         if (run.delimiter.canOpen || run.delimiter.canClose) {
           delimiters.push(run.delimiter)
         }
-        cursor = run.end
         continue
       }
     }
 
     // Handle images
-    if (text[cursor] === '!') {
-      const image = parseImageAt(text, cursor)
+    if (scanner.peek() === '!') {
+      const image = parseImageAt(scanner)
 
       if (!image) {
         const label =
-          text[cursor + 1] === '['
-            ? readBalanced(text, cursor + 1, '[', ']')
+          scanner.peek(1) === '['
+            ? readBalanced(new Scanner(text, start + 1), '[', ']')
             : undefined
 
         if (label && (label.value.includes('[') || label.value.includes(']'))) {
-          tokens.push(createTextToken(text.slice(cursor, label.end)))
-          cursor = label.end
+          tokens.push(createTextToken(text.slice(start, label.end)))
+          scanner.reset(label.end)
           continue
         }
 
-        tokens.push(createTextToken(text[cursor]!))
-        cursor++
+        tokens.push(createTextToken(scanner.advance()!))
         continue
       }
 
@@ -2030,29 +2147,26 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         const ref = refs[normalizeRefId(image.ref)]
 
         if (!ref) {
-          tokens.push(createTextToken(text.slice(cursor, image.end)))
-          cursor = image.end
+          tokens.push(createTextToken(text.slice(start, image.end)))
+          scanner.reset(image.end)
           continue
         }
 
         tokens.push(createImageToken(image.alt, ref.href, refs, ref.title))
-        cursor = image.end
         continue
       }
 
       tokens.push(createImageToken(image.alt, image.src, refs, image.title))
-      cursor = image.end
       continue
     }
 
     // Handle links
-    if (text[cursor] === '[') {
-      const link = parseLinkAt(text, cursor)
+    if (scanner.peek() === '[') {
+      const link = parseLinkAt(scanner)
 
       // A bare `[` is just text, not a link
       if (!link) {
-        tokens.push(createTextToken(text[cursor]!))
-        cursor++
+        tokens.push(createTextToken(scanner.advance()!))
         continue
       }
 
@@ -2064,31 +2178,29 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
         // Unknown references are emitted as plain text
         if (!ref) {
           if (link.end > link.labelEnd) {
-            tokens.push(createTextToken(text.slice(cursor, link.labelEnd)))
-            cursor = link.labelEnd
+            tokens.push(createTextToken(text.slice(start, link.labelEnd)))
+            scanner.reset(link.labelEnd)
             continue
           }
 
           if (link.end === link.labelEnd) {
-            tokens.push(createTextToken(text[cursor]!))
-            cursor++
+            tokens.push(createTextToken(scanner.text[start]!))
+            scanner.reset(start + 1)
             continue
           }
 
-          tokens.push(createTextToken(text.slice(cursor, link.end)))
-          cursor = link.end
+          tokens.push(createTextToken(text.slice(start, link.end)))
+          scanner.reset(link.end)
           continue
         }
 
         // Assemble the resolved reference link
         tokens.push(createLinkToken(link.label, ref.href, refs, ref.title))
-        cursor = link.end
         continue
       }
 
       // Inline links already contain their href directly
       tokens.push(createLinkToken(link.label, link.href, refs, link.title))
-      cursor = link.end
       continue
     }
 
@@ -2096,25 +2208,24 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
     for (const rule of INLINE_RULES) {
       // Important! Set the lastIndex to cursor before calling exec. Because
       // of sticky regex (y), if using global (g) we'd have to clone
-      rule.regex.lastIndex = cursor
+      rule.regex.lastIndex = scanner.pos
       const match = rule.regex.exec(text)
       if (!match) continue
 
       const nextCursor = rule.regex.lastIndex
       // Must advance or risk an infinite loop
-      if (nextCursor <= cursor) {
+      if (nextCursor <= scanner.pos) {
         throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
       }
 
       tokens.push(rule.handler(match.groups, { refs }, match))
-      cursor = nextCursor
+      scanner.reset(nextCursor)
       matched = true
       break
     }
 
     if (!matched) {
-      tokens.push(createTextToken(text[cursor]!))
-      cursor++
+      tokens.push(createTextToken(scanner.advance()!))
     }
   }
 
@@ -2525,4 +2636,214 @@ export function barkdown(input: string, opts: Opts = {}): string {
   const tokens = tokenizeBlocks(lines, refs, opts)
 
   return render(tokens, opts).replace(/^\n+/, '')
+}
+
+if (import.meta.vitest) {
+  const { describe, expect, it } = import.meta.vitest
+
+  describe('scanners', () => {
+    it('reads balanced segments with escapes', () => {
+      const scanner = new Scanner('[a \\] b]')
+
+      expect(readBalanced(scanner, '[', ']')).toStrictEqual({
+        value: 'a \\] b',
+        end: 8,
+      })
+      expect(scanner.pos).toBe(8)
+    })
+
+    it('resets failed inline link scans', () => {
+      const scanner = new Scanner('(foo "bar"')
+
+      expect(parseInlineLink(scanner)).toBeUndefined()
+      expect(scanner.pos).toBe(0)
+    })
+
+    it('parses inline links with scanner state', () => {
+      const scanner = new Scanner('(</foo bar> "baz")')
+
+      expect(parseInlineLink(scanner)).toStrictEqual({
+        href: '/foo bar',
+        title: 'baz',
+        end: 18,
+      })
+      expect(scanner.pos).toBe(18)
+    })
+
+    it('reads auto-links with scanner state', () => {
+      const scanner = new Scanner('<a@b.com>')
+
+      expect(readAutolink(scanner)).toStrictEqual({
+        end: 9,
+        token: {
+          type: 'link',
+          href: 'a@b.com',
+          children: [{ type: 'text', value: 'a@b.com' }],
+        },
+      })
+      expect(scanner.pos).toBe(9)
+    })
+
+    it('reads delimiter runs with scanner state', () => {
+      const scanner = new Scanner('***a')
+
+      expect(readDelimiterRun(scanner)).toStrictEqual({
+        end: 3,
+        delimiter: {
+          char: '*',
+          token: { type: 'text', value: '***' },
+          length: 3,
+          canOpen: true,
+          canClose: false,
+        },
+      })
+      expect(scanner.pos).toBe(3)
+    })
+
+    it('parses reference links with scanner state', () => {
+      const scanner = new Scanner('[label][ref]')
+
+      expect(parseLinkAt(scanner)).toStrictEqual({
+        type: 'reference',
+        label: 'label',
+        labelEnd: 7,
+        ref: 'ref',
+        end: 12,
+      })
+      expect(scanner.pos).toBe(12)
+    })
+
+    it('parses inline images with scanner state', () => {
+      const scanner = new Scanner('![alt](/img "title")')
+
+      expect(parseImageAt(scanner)).toStrictEqual({
+        type: 'inline',
+        alt: 'alt',
+        src: '/img',
+        title: 'title',
+        end: 20,
+      })
+      expect(scanner.pos).toBe(20)
+    })
+
+    it('reads html open and close tags with scanner state', () => {
+      const open = new Scanner('<div class="x">')
+      const close = new Scanner('</div >')
+
+      expect(readHtmlOpenTag(open)).toStrictEqual({
+        tag: 'div',
+        end: 15,
+      })
+      expect(open.pos).toBe(15)
+
+      expect(readHtmlCloseTag(close, 'div')).toBe(7)
+      expect(close.pos).toBe(7)
+    })
+
+    it('reads nested html tokens with scanner state', () => {
+      const scanner = new Scanner('<a><a>x</a></a>')
+
+      expect(readHtmlToken(scanner)).toStrictEqual({
+        end: 15,
+        token: { type: 'html', value: '<a><a>x</a></a>' },
+      })
+      expect(scanner.pos).toBe(15)
+    })
+
+    it('reads code spans with scanner state', () => {
+      const scanner = new Scanner('`foo`')
+
+      expect(readCodeSpan(scanner)).toStrictEqual({
+        end: 5,
+        code: 'foo',
+      })
+      expect(scanner.pos).toBe(5)
+    })
+
+    it('trims inline segments while preserving code spans', () => {
+      const scanner = new Scanner('  ` a `\n  bar')
+
+      expect(trimInlineSegment(scanner)).toBe('` a `\nbar')
+      expect(scanner.pos).toBe(13)
+    })
+
+    it('detects escaped and nested brackets with scan helpers', () => {
+      const escaped = new Scanner('foo \\[bar\\]')
+      const nested = new Scanner('[inner](/x)')
+
+      expect(hasUnescapedBracketScan(escaped)).toBe(false)
+      expect(hasNestedLinkLabelScan(nested)).toBe(true)
+    })
+
+    it('detects unfinished code spans and html tags with scan helpers', () => {
+      expect(endsInsideCodeSpan(new Scanner('foo `bar'))).toBe(true)
+      expect(endsInsideHtmlTag(new Scanner('<span class="x"'))).toBe(true)
+    })
+
+    it('supports scanner whitespace and read-until helpers', () => {
+      const whitespace = new Scanner(' \n foo')
+      const text = new Scanner('abc>def')
+
+      expect(whitespace.skipWhitespace(true)).toBe(3)
+      expect(whitespace.peek()).toBe('f')
+      expect(text.readUntil(char => char === '>')).toBe('abc')
+      expect(text.peek()).toBe('>')
+    })
+
+    it('tokenizes emphasis with scanner-based delimiter runs', () => {
+      expect(tokenizeInline('*foo* **bar**', {})).toStrictEqual([
+        {
+          type: 'em',
+          children: [{ type: 'text', value: 'foo' }],
+        },
+        { type: 'text', value: ' ' },
+        {
+          type: 'strong',
+          children: [{ type: 'text', value: 'bar' }],
+        },
+      ])
+    })
+
+    it('tokenizes hard breaks with scanner-based inline helpers', () => {
+      expect(tokenizeInlineWithBreaks(['foo  ', 'bar'], {})).toStrictEqual([
+        { type: 'text', value: 'foo' },
+        { type: 'break' },
+        { type: 'text', value: 'bar' },
+      ])
+    })
+
+    it('preserves soft breaks inside unfinished html tags', () => {
+      expect(
+        tokenizeInlineWithBreaks(['<span', 'class="x">'], {}, true)
+      ).toStrictEqual([{ type: 'html', value: '<span\nclass="x">' }])
+    })
+
+    it('parses markdown url parts with scanner link helpers', () => {
+      const parts = new Scanner('</foo bar> "baz"')
+
+      expect(readLinkDestination(parts)).toStrictEqual({
+        href: '/foo bar',
+        end: 10,
+      })
+      expect(skipLinkWhitespace(parts)).toBe(11)
+      expect(readLinkTitle(parts)).toStrictEqual({
+        title: 'baz',
+        end: 16,
+      })
+      expect(scanMdUrl(' </foo bar> "baz"')).toStrictEqual({
+        href: '/foo bar',
+        title: 'baz',
+        end: 17,
+      })
+    })
+
+    it('reads reference definitions with scanner-based link parsing', () => {
+      expect(readReferenceDefinition(['[foo]: /bar "Baz"'], 0)).toStrictEqual({
+        id: 'foo',
+        href: '/bar',
+        title: 'Baz',
+        linesConsumed: 1,
+      })
+    })
+  })
 }
