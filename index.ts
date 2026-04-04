@@ -1161,34 +1161,25 @@ function readBalanced(
 
 type MdUrl = { href: string; title?: string }
 
-function decodeHtmlEntities(value: string) {
-  const named: Record<string, string> = {
-    amp: '&',
-    apos: "'",
-    auml: 'ä',
-    gt: '>',
-    lt: '<',
-    nbsp: '\u00A0',
-    quot: '"',
-  }
+const CHAR_REG = /&(?:#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/g
+const CHAR_MAP: Record<string, string> = {
+  amp: '&',
+  apos: "'",
+  auml: 'ä',
+  gt: '>',
+  lt: '<',
+  nbsp: '\u00A0',
+  quot: '"',
+}
 
-  return value.replace(
-    /&(?:#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/g,
-    match => {
-      const body = match.slice(1, -1)
-
-      // TODO: unify these two branches
-      if (body.startsWith('#x')) {
-        const codePoint = Number.parseInt(body.slice(2), 16)
-        return Number.isNaN(codePoint) ? match : String.fromCodePoint(codePoint)
-      }
-
-      if (body.startsWith('#')) {
-        const codePoint = Number.parseInt(body.slice(1), 10)
-        return Number.isNaN(codePoint) ? match : String.fromCodePoint(codePoint)
-      }
-
-      return named[body] ?? match
+function decodeHtmlEntities(val: string) {
+  return val.replace(CHAR_REG, match => {
+    // &gt; -> gt
+    const body = match.slice(1, -1)
+    if (body.startsWith('#')) {
+      const [offset, radix] = body[1] === 'x' ? [16, 2] : [10, 1]
+      const code = Number.parseInt(body.slice(offset), radix)
+      return Number.isNaN(code) ? match : String.fromCodePoint(code)
     }
   )
 }
