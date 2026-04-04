@@ -127,7 +127,7 @@ type GroupMap = {
   hr: { marker: string }
   img: { alt: string; src: string }
   indentedCode: { code: string; indent?: string; linesConsumed: number }
-  listItem: { indent: string; marker: string; padding?: string; text: string }
+  listItem: { indent: string; marker: string; text: string }
   ref: { id: string; href: string }
   setex: { text: string; underline: string }
   strike: { text: string }
@@ -208,19 +208,15 @@ export class Scanner {
     return this.pos
   }
   readUntil(fn: (char: string) => boolean, includeMatch = false): string {
-    const start = this.pos
-
     while (!this.eof()) {
-      const char = this.peek()
-      if (char === undefined) break
-      if (fn(char)) {
+      if (this.peek() === undefined) break
+      if (fn(this.peek()!)) {
         if (includeMatch) this.advance()
         break
       }
       this.advance()
     }
-
-    return this.slice(start)
+    return this.slice(this.pos)
   }
 
   // --- state management (very important for parsers) ---
@@ -433,6 +429,60 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
   },
 }
 
+function normalizeQuotedLine(rawText: string) {
+  return rawText[0] === ' '
+    ? rawText.slice(1)
+    : rawText[0] === '\t'
+      ? expandTabs(consumeColumns(rawText, 1, 1), 2)
+      : rawText
+}
+
+function isLazyBlockquoteContinuation(line: string) {
+  return (
+    line.trim() !== '' &&
+    !ATX.test(line) &&
+    !FENCE.test(line) &&
+    !HR.test(line) &&
+    !HTML_COMMENT.test(line) &&
+    !INDENT.test(line) &&
+    !PARAGRAPH_LIST_MARKER.test(line)
+  )
+}
+
+function collectQuotedLines(
+  lines: string[],
+  start: number,
+  allowLazy = false
+): { lines: string[]; nextIndex: number } {
+  const quotedLines: string[] = []
+  let i = start
+
+  while (i < lines.length) {
+    const line = lines[i] ?? ''
+    const group = getGroups<'blockquote'>(BLOCKQUOTE.exec(line))
+
+    if (group) {
+      quotedLines.push(normalizeQuotedLine(group.text))
+      i++
+      continue
+    }
+
+    if (
+      allowLazy &&
+      quotedLines.length > 0 &&
+      isLazyBlockquoteContinuation(line)
+    ) {
+      quotedLines.push(`${LAZY_CONTINUATION}${line}`)
+      i++
+      continue
+    }
+
+    break
+  }
+
+  return { lines: quotedLines, nextIndex: i }
+}
+
 const blockquoteRule: BlockRule<'blockquote'> = {
   name: 'blockquote',
   regex: BLOCKQUOTE,
@@ -440,52 +490,14 @@ const blockquoteRule: BlockRule<'blockquote'> = {
     return this.regex.exec(ctx.line)
   },
   handler(_group, { index, lines, refs, opts }) {
-    const quotedLines: string[] = []
-    let i = index
-
-    while (i < lines.length) {
-      const line = lines[i] ?? ''
-      const match = this.regex.exec(line)
-      const group = getGroups<'blockquote'>(match)
-
-      if (group) {
-        const rawText = group.text
-        const text =
-          rawText[0] === ' '
-            ? rawText.slice(1)
-            : rawText[0] === '\t'
-              ? expandTabs(consumeColumns(rawText, 1, 1), 2)
-              : rawText
-
-        quotedLines.push(text)
-        i++
-        continue
-      }
-
-      if (
-        quotedLines.length > 0 &&
-        line.trim() !== '' &&
-        !ATX.test(line) &&
-        !FENCE.test(line) &&
-        !HR.test(line) &&
-        !HTML_COMMENT.test(line) &&
-        !INDENT.test(line) &&
-        !PARAGRAPH_LIST_MARKER.test(line)
-      ) {
-        quotedLines.push(`${LAZY_CONTINUATION}${line}`)
-        i++
-        continue
-      }
-
-      break
-    }
+    const quoted = collectQuotedLines(lines, index, true)
 
     return {
       token: {
         type: 'blockquote',
-        children: tokenizeBlockquote(quotedLines, refs, opts),
+        children: tokenizeBlockquote(quoted.lines, refs, opts),
       },
-      linesConsumed: i - index,
+      linesConsumed: quoted.nextIndex - index,
     }
   },
 }
@@ -547,7 +559,7 @@ const hrRule: BlockRule<'hr'> = {
   },
 }
 
-function listFactory(regexPart: RegExp): BlockRule<'listItem'> {
+function listRuleFactory(regexPart: RegExp): BlockRule<'listItem'> {
   return {
     name: 'list',
     regex: regexPart,
@@ -656,11 +668,11 @@ const BLOCK_RULES: BlockRule<any>[] = [
   atxRule,
   hrRule,
   // Individual list rules because mixed bullets start a new list
-  listFactory(/-/), // lists before setex
-  listFactory(/\*/),
-  listFactory(/\+/),
-  listFactory(/[0-9]+\./),
-  listFactory(/[0-9]+\)/),
+  listRuleFactory(/-/), // lists before setex
+  listRuleFactory(/\*/),
+  listRuleFactory(/\+/),
+  listRuleFactory(/[0-9]+\./),
+  listRuleFactory(/[0-9]+\)/),
   blockquoteRule, // before setex
   setexRule,
   htmlCommentRule,
@@ -764,23 +776,20 @@ function readDelimiterRun(scanner: Scanner) {
     !beforeWhitespace &&
     (!beforePunctuation || afterWhitespace || afterPunctuation)
 
-  const canOpen =
-    char === '*'
-      ? leftFlanking
-      : leftFlanking && (!rightFlanking || beforePunctuation)
-  const canClose =
-    char === '*'
-      ? rightFlanking
-      : rightFlanking && (!leftFlanking || afterPunctuation)
-
   return {
     end,
     delimiter: {
       char,
       token: createTextToken(text.slice(start, end)),
       length: end - start,
-      canOpen,
-      canClose,
+      canOpen:
+        char === '*'
+          ? leftFlanking
+          : leftFlanking && (!rightFlanking || beforePunctuation),
+      canClose:
+        char === '*'
+          ? rightFlanking
+          : rightFlanking && (!leftFlanking || afterPunctuation),
     } satisfies DelimiterRun,
   }
 }
@@ -1081,34 +1090,40 @@ function matchBlock(ctx: BlockCtx, rules: BlockRule<any>[] = BLOCK_RULES) {
 
 function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
   const tokens: Token[] = []
-  let i = 0
+  const cursor = new BlockScanner(lines)
 
-  while (i < lines.length) {
-    const ref = readReferenceDefinition(lines, i)
+  while (!cursor.eof()) {
+    const ref = readReferenceDefinition(lines, cursor.pos)
     if (ref) {
-      i += ref.linesConsumed
+      cursor.advanceBy(ref.linesConsumed)
       continue
     }
 
-    const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
+    const block = matchBlock(
+      makeBlockCtx(lines, cursor.pos, refs, opts),
+      QUOTE_RULES
+    )
     if (block) {
       tokens.push(block.token)
-      i += block.linesConsumed
+      cursor.advanceBy(block.linesConsumed)
       continue
     }
 
     const inlineLines: string[] = []
-    while (i < lines.length) {
-      const ref = readReferenceDefinition(lines, i)
+    while (!cursor.eof()) {
+      const ref = readReferenceDefinition(lines, cursor.pos)
       if (ref) {
-        i += ref.linesConsumed
+        cursor.advanceBy(ref.linesConsumed)
         continue
       }
 
-      const block = matchBlock(makeBlockCtx(lines, i, refs, opts), QUOTE_RULES)
+      const block = matchBlock(
+        makeBlockCtx(lines, cursor.pos, refs, opts),
+        QUOTE_RULES
+      )
       if (block) break
-      inlineLines.push(lines[i] || '')
-      i++
+      inlineLines.push(cursor.peek() ?? '')
+      cursor.advance()
     }
 
     if (inlineLines.length > 0) {
@@ -1293,6 +1308,19 @@ function readBalanced(
   return undefined
 }
 
+function peekBalanced(
+  scanner: Scanner,
+  offset: number,
+  open: string,
+  close: string
+): BalancedResult | undefined {
+  return readBalanced(
+    new Scanner(scanner.text, scanner.pos + offset),
+    open,
+    close
+  )
+}
+
 type MdUrl = { href: string; title?: string }
 
 const CHAR_REG = /&(?:#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/g
@@ -1317,10 +1345,6 @@ function decodeHtmlEntities(val: string) {
     }
     return CHAR_MAP[body] ?? match
   })
-}
-
-function skipLinkWhitespace(scanner: Scanner): number | undefined {
-  return scanner.skipWhitespace(true)
 }
 
 function readLinkDestination(
@@ -1358,21 +1382,14 @@ function readLinkDestination(
   let depth = 0
 
   while (!scanner.eof()) {
-    const escaped = readEscape(scanner)
-    if (escaped) continue
-
+    if (readEscape(scanner)) continue
     const char = scanner.peek()
-    if (char === undefined || isInlineWhitespace(char) || char === '\n') {
-      break
-    }
-
+    if (isInlineWhitespace(char) || char === '\n') break
     if (char === '(') depth++
-
     if (char === ')') {
       if (depth === 0) break
       depth--
     }
-
     scanner.advance()
   }
 
@@ -1417,37 +1434,43 @@ function readLinkTitle(
   }
 }
 
-function scanMdUrl(
-  values: string,
-  start = 0
+function scanMdUrlFromScanner(
+  scanner: Scanner
 ): (MdUrl & { end: number }) | undefined {
-  const scanner = new Scanner(values, start)
+  const start = scanner.mark()
 
-  // skip leading whitespace
-  if (skipLinkWhitespace(scanner) === undefined) return
+  if (scanner.skipWhitespace(true) === undefined) {
+    scanner.reset(start)
+    return
+  }
 
-  // parse destination
   const destination = readLinkDestination(scanner)
-  if (!destination) return
+  if (!destination) {
+    scanner.reset(start)
+    return
+  }
 
-  // skip whitespace before optional title
-  if (skipLinkWhitespace(scanner) === undefined) return
+  if (scanner.skipWhitespace(true) === undefined) {
+    scanner.reset(start)
+    return
+  }
 
   let title: string | undefined
 
-  // optional title
   if (!scanner.eof()) {
     const next = scanner.peek()
 
-    // subtle CommonMark rule:
-    // no whitespace between destination and title opener is invalid
     if (scanner.pos === destination.end && isLinkTitleOpener(next)) {
+      scanner.reset(start)
       return
     }
 
     if (isLinkTitleOpener(next)) {
       const parsedTitle = readLinkTitle(scanner)
-      if (!parsedTitle) return
+      if (!parsedTitle) {
+        scanner.reset(start)
+        return
+      }
 
       title = decodeHtmlEntities(unescapeMdEscapes(parsedTitle.title))
     }
@@ -1460,38 +1483,30 @@ function scanMdUrl(
   }
 }
 
+function scanMdUrl(
+  values: string,
+  start = 0
+): (MdUrl & { end: number }) | undefined {
+  return scanMdUrlFromScanner(new Scanner(values, start))
+}
+
 /**
  * This util parses Markdown link and image URL string.
  * Href title combo string: `</foo> "foo"` or `<foo bar> 'foo'` or `foo (foo)`
  */
-function parseMdUrl(values: string): MdUrl | undefined {
-  const parsed = scanMdUrl(values)
-  if (!parsed) return
-
-  const tail = values.slice(parsed.end).trim()
-  if (tail !== '') return
-
-  return {
-    href: parsed.href,
-    title: parsed.title,
-  }
-}
-
 function parseInlineLink(
   scanner: Scanner
 ): (MdUrl & { end: number }) | undefined {
   const start = scanner.mark()
-  if (scanner.peek() !== '(') return
+  if (!scanner.eat('(')) return
 
-  scanner.advance()
-
+  const valuesStart = scanner.mark()
   let angle = false
   let quote: '"' | "'" | '' = ''
   let depth = 0
 
   while (!scanner.eof()) {
-    const escaped = readEscape(scanner)
-    if (escaped) continue
+    if (readEscape(scanner)) continue
 
     const char = scanner.peek()
     if (char === undefined) break
@@ -1528,13 +1543,16 @@ function parseInlineLink(
 
     if (char === ')') {
       if (depth === 0) {
-        const raw = scanner.text.slice(start + 1, scanner.pos)
+        const valuesEnd = scanner.mark()
+        const raw = scanner.slice(valuesStart, valuesEnd)
         scanner.advance()
 
         if (raw.trim() === '') return { end: scanner.pos, href: '' }
 
-        const url = parseMdUrl(raw)
-        if (!url) {
+        const values = new Scanner(scanner.text, valuesStart)
+        const url = scanMdUrlFromScanner(values)
+
+        if (!url || scanner.text.slice(values.pos, valuesEnd).trim() !== '') {
           scanner.reset(start)
           return undefined
         }
@@ -1561,14 +1579,14 @@ function readReferenceDefinition(
   const first = lines[start] ?? ''
   if (/^(?: {4}|\t)/.test(first)) return
 
-  const chunk: string[] = []
+  const chunks: string[] = []
   for (let i = start; i < lines.length; i++) {
     const line = lines[i] ?? ''
-    chunk.push(line)
+    chunks.push(line)
     if (line.trim() === '') break
   }
 
-  const text = chunk.join('\n')
+  const text = chunks.join('\n')
   const scanner = new Scanner(text)
 
   while (scanner.pos < 3 && scanner.peek() === ' ') scanner.advance()
@@ -1588,8 +1606,8 @@ function readReferenceDefinition(
   let best: ({ id: string; linesConsumed: number } & MdUrl) | undefined
   let end = 0
 
-  for (let i = 0; i < chunk.length; i++) {
-    end += (chunk[i] ?? '').length
+  for (const [i, chunk] of chunks.entries()) {
+    end += chunk.length
     const parsed = scanMdUrl(text.slice(0, end), scanner.pos)
 
     if (parsed && text.slice(parsed.end, end).trim() === '') {
@@ -1682,8 +1700,10 @@ function hasNestedLinkLabelScan(scanner: Scanner) {
   if (
     endsInsideCodeSpan(new Scanner(text)) ||
     endsInsideHtmlTag(new Scanner(text))
-  )
+  ) {
     return true
+  }
+
   if (/<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^>\s]*$/u.test(text)) return true
 
   while (!scanner.eof()) {
@@ -1924,14 +1944,21 @@ function expandBreakTokens(tokens: Token[]): Token[] {
       switch (token.type) {
         case 'text':
           return splitBreakTextToken(token)
+        case 'break':
+        case 'code':
+        case 'code_block':
+        case 'hr':
+        case 'html':
+        case 'img':
+          return [token]
+        case 'blockquote':
         case 'em':
-        case 'strong':
-        case 'strike':
-        case 'link':
-        case 'paragraph':
         case 'heading':
         case 'inline_root':
-        case 'blockquote':
+        case 'link':
+        case 'paragraph':
+        case 'strike':
+        case 'strong':
         case 'list_item':
           return [{ ...token, children: expandBreakTokens(token.children) }]
         case 'list':
@@ -1944,13 +1971,6 @@ function expandBreakTokens(tokens: Token[]): Token[] {
               })),
             },
           ]
-        case 'break':
-        case 'code':
-        case 'code_block':
-        case 'hr':
-        case 'html':
-        case 'img':
-          return [token]
         default:
           return [token]
       }
@@ -2036,25 +2056,29 @@ function tokenizeInlineWithBreaks(
  */
 function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
   const tokens: Token[] = []
-  let i = 0
+  const cursor = new BlockScanner(lines)
 
-  while (i < lines.length) {
-    const ref = readReferenceDefinition(lines, i)
+  while (!cursor.eof()) {
+    const ref = readReferenceDefinition(lines, cursor.pos)
     if (ref) {
-      i += ref.linesConsumed
+      cursor.advanceBy(ref.linesConsumed)
       continue
     }
 
-    const ctx = makeBlockCtx(lines, i, refs, opts)
+    const ctx = makeBlockCtx(lines, cursor.pos, refs, opts)
     const block = matchBlock(ctx)
 
     if (!block) {
-      i++
-      continue
+      if (ctx.line.trim() === '') {
+        cursor.advance()
+        continue
+      }
+
+      throw new Error(`No match for block: ${ctx.line}`)
     }
 
     tokens.push(block.token)
-    i += block.linesConsumed
+    cursor.advanceBy(block.linesConsumed)
   }
 
   return tokens
@@ -2130,7 +2154,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       if (!image) {
         const label =
           scanner.peek(1) === '['
-            ? readBalanced(new Scanner(text, start + 1), '[', ']')
+            ? peekBalanced(scanner, 1, '[', ']')
             : undefined
 
         if (label && (label.value.includes('[') || label.value.includes(']'))) {
@@ -2172,7 +2196,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 
       // Reference links look up their href from collected definitions
       if (link.type === 'reference') {
-        // Find href for the ref link.
+        // Find href for the ref link
         const ref = refs[normalizeRefId(link.ref)]
 
         // Unknown references are emitted as plain text
@@ -2252,11 +2276,40 @@ function getListStartPosition(regex: RegExp, prev: string, marker: string) {
   return hasStart ? listIndex : undefined
 }
 
-function findNextNonBlankLine(lines: string[], start: number) {
-  for (let i = start; i < lines.length; i++) {
-    if ((lines[i] ?? '').trim() !== '') return i
+function lineAt(lines: string[], index: number) {
+  return lines[index] ?? ''
+}
+
+class BlockScanner {
+  public readonly lines: string[]
+  public pos: number
+  constructor(lines: string[], start = 0) {
+    this.lines = lines
+    this.pos = start
   }
-  return -1
+  eof() {
+    return this.pos >= this.lines.length
+  }
+  peek(offset = 0) {
+    const i = this.pos + offset
+    return i >= 0 && i < this.lines.length ? lineAt(this.lines, i) : undefined
+  }
+  advance() {
+    return this.eof() ? undefined : lineAt(this.lines, this.pos++)
+  }
+  advanceBy(count: number) {
+    this.pos = Math.min(this.pos + count, this.lines.length)
+  }
+  nextNonBlank(start = this.pos) {
+    for (let i = start; i < this.lines.length; i++) {
+      if (lineAt(this.lines, i).trim() !== '') return i
+    }
+    return -1
+  }
+}
+
+function findNextNonBlankLine(lines: string[], start: number) {
+  return new BlockScanner(lines, start).nextNonBlank()
 }
 
 function stripListIndent(line: string, indent: number) {
@@ -2293,22 +2346,26 @@ function isSameListIndent(indent: number, listIndent: number) {
   return indent >= listIndent && indent <= listIndent + 3
 }
 
-function getListItem(regex: RegExp, line: string) {
-  const indent = line.match(/^[ \t]*/)?.[0] ?? ''
-  const markerMatch = new RegExp(`^(?:${regex.source})`).exec(
-    line.slice(indent.length)
-  )
-  if (!markerMatch) return null
+function getListItem(regexPart: RegExp, line: string) {
+  const scanner = new Scanner(line)
+  const indentStart = scanner.mark()
 
-  const marker = markerMatch[0]
-  const rawText = line.slice(indent.length + marker.length)
+  scanner.eatWhile(char => char === ' ' || char === '\t')
 
+  const indent = scanner.slice(indentStart)
+  const regex = new RegExp(`^(?:${regexPart.source})`)
+  const match = regex.exec(line.slice(scanner.pos))
+  if (!match) return null
+
+  const marker = match[0]
+  scanner.advanceBy(marker.length)
+
+  const rawText = line.slice(scanner.pos)
   if (rawText !== '' && !isInlineWhitespace(rawText[0])) return null
 
   return {
     indent,
     marker,
-    padding: ' ',
     text:
       rawText === ''
         ? ''
@@ -2321,13 +2378,13 @@ function hasLooseListItem(bodyLines: string[], children: Token[]) {
   let sawBlank = false
 
   for (let i = 0; i < bodyLines.length; i++) {
-    const line = bodyLines[i] ?? ''
-    const match = FENCE.exec(line)
+    const line = lineAt(bodyLines, i)
+    const groups = FENCE.exec(line)?.groups
 
-    if (match?.groups?.fence) {
+    if (groups?.fence) {
       if (!fence) {
-        fence = match.groups.fence
-      } else if (match.groups.fence === fence) {
+        fence = groups.fence
+      } else if (groups.fence === fence) {
         fence = ''
       }
       continue
@@ -2341,10 +2398,10 @@ function hasLooseListItem(bodyLines: string[], children: Token[]) {
     if (next < 0) continue
 
     let prev = i - 1
-    while (prev >= 0 && (bodyLines[prev] ?? '').trim() === '') prev--
+    while (prev >= 0 && lineAt(bodyLines, prev).trim() === '') prev--
 
-    const prevLine = (bodyLines[prev] ?? '').trimStart()
-    const nextLine = (bodyLines[next] ?? '').trimStart()
+    const prevLine = lineAt(bodyLines, prev).trimStart()
+    const nextLine = lineAt(bodyLines, next).trimStart()
 
     if (!LIST_MARKER.test(prevLine) && !LIST_MARKER.test(nextLine)) return true
   }
@@ -2362,20 +2419,20 @@ function readListItem(
   regex: RegExp,
   listIndent: number
 ) {
-  const group = getListItem(regex, lines[start] ?? '')
+  const group = getListItem(regex, lineAt(lines, start))
   if (!group) return null
   const { indent, marker } = group
 
   const contentIndent = getIndent(indent) + marker.length + 1
   const bodyLines = [group.text]
-  let i = start + 1
+  const cursor = new BlockScanner(lines, start + 1)
 
-  while (i < lines.length) {
-    const line = lines[i] ?? ''
+  while (!cursor.eof()) {
+    const line = cursor.peek() ?? ''
 
     if (line.trim() === '') {
-      const next = findNextNonBlankLine(lines, i + 1)
-      const nextLine = lines[next] ?? ''
+      const next = cursor.nextNonBlank(cursor.pos + 1)
+      const nextLine = next >= 0 ? lineAt(lines, next) : ''
       const nextGroup = next >= 0 ? getListItem(regex, nextLine) : null
 
       if (
@@ -2395,7 +2452,7 @@ function readListItem(
       }
 
       bodyLines.push('')
-      i++
+      cursor.advance()
       continue
     }
 
@@ -2411,10 +2468,10 @@ function readListItem(
     if (getIndent(line) < contentIndent && !nextGroup) break
 
     bodyLines.push(normalizeListContinuation(line, contentIndent, listIndent))
-    i++
+    cursor.advance()
   }
 
-  return { group, bodyLines, nextIndex: i }
+  return { group, bodyLines, nextIndex: cursor.pos }
 }
 
 function parseList(
@@ -2423,7 +2480,7 @@ function parseList(
   refs: Refs,
   regex: RegExp
 ): [ListToken, number] {
-  const first = getListItem(regex, lines[start] ?? '')
+  const first = getListItem(regex, lineAt(lines, start))
   const listIndent = first ? getIndent(first.indent) : 0
   const root: ListToken = {
     type: 'list',
@@ -2431,15 +2488,17 @@ function parseList(
     tight: true,
     items: [],
   }
-  let i = start
+  const cursor = new BlockScanner(lines, start)
   let prev = ''
 
-  while (i < lines.length) {
-    if (HR.test(lines[i] ?? '')) break
+  while (!cursor.eof()) {
+    const line = cursor.peek() ?? ''
+    if (HR.test(line)) break
 
-    if ((lines[i] ?? '').trim() === '') {
-      const next = findNextNonBlankLine(lines, i + 1)
-      const nextGroup = next >= 0 ? getListItem(regex, lines[next] ?? '') : null
+    if (line.trim() === '') {
+      const next = cursor.nextNonBlank(cursor.pos + 1)
+      const nextGroup =
+        next >= 0 ? getListItem(regex, lineAt(lines, next)) : null
 
       if (
         !nextGroup ||
@@ -2449,11 +2508,11 @@ function parseList(
       }
 
       root.tight = false
-      i = next
+      cursor.pos = next
       continue
     }
 
-    const item = readListItem(lines, i, regex, listIndent)
+    const item = readListItem(lines, cursor.pos, regex, listIndent)
     if (!item || !isSameListIndent(getIndent(item.group.indent), listIndent)) {
       break
     }
@@ -2466,65 +2525,68 @@ function parseList(
 
     root.items.push({ type: 'list_item', children })
 
-    prev = lines[i] ?? ''
-    i = item.nextIndex
+    prev = line
+    cursor.pos = item.nextIndex
   }
 
-  return [root, i]
+  return [root, cursor.pos]
+}
+
+function skipFencedBlock(scanner: BlockScanner) {
+  const open = FENCE.exec(scanner.peek() ?? '')?.groups?.fence
+  if (!open) return false
+
+  scanner.advance()
+  while (!scanner.eof() && scanner.peek() !== open) scanner.advance()
+  if (!scanner.eof()) scanner.advance()
+
+  return true
+}
+
+function skipIndentedCodeBlock(scanner: BlockScanner) {
+  if (!INDENT.test(scanner.peek() ?? '')) return false
+
+  scanner.advance()
+  while (!scanner.eof()) {
+    const next = scanner.peek() ?? ''
+    if (next === '' || INDENT.test(next)) {
+      scanner.advance()
+      continue
+    }
+    break
+  }
+
+  return true
 }
 
 function extractReferences(lines: string[]) {
   const refs: Refs = {}
-  let i = 0
+  const cursor = new BlockScanner(lines)
   let prevParagraphLike = false
 
-  while (i < lines.length) {
-    const line = lines[i] ?? ''
+  while (!cursor.eof()) {
+    const line = cursor.peek() ?? ''
 
     if (line.trim() === '') {
       prevParagraphLike = false
-      i++
+      cursor.advance()
       continue
     }
 
-    if (FENCE.test(line)) {
-      const open = FENCE.exec(line)?.groups?.fence
-      i++
-      while (i < lines.length && (lines[i] ?? '') !== open) i++
-      if (i < lines.length) i++
+    if (skipFencedBlock(cursor) || skipIndentedCodeBlock(cursor)) {
       prevParagraphLike = false
       continue
     }
 
-    if (INDENT.test(line)) {
-      i++
-      while (i < lines.length) {
-        const next = lines[i] ?? ''
-        if (next === '' || INDENT.test(next)) {
-          i++
-          continue
-        }
-        break
-      }
+    const quoted = collectQuotedLines(lines, cursor.pos)
+    if (quoted.lines.length > 0) {
+      Object.assign(refs, extractReferences(quoted.lines))
+      cursor.pos = quoted.nextIndex
       prevParagraphLike = false
       continue
     }
 
-    if (BLOCKQUOTE.test(line)) {
-      const quoted: string[] = []
-      while (i < lines.length) {
-        const group = getGroups<'blockquote'>(BLOCKQUOTE.exec(lines[i] ?? ''))
-        if (!group) break
-        quoted.push(group.text)
-        i++
-      }
-
-      Object.assign(refs, extractReferences(quoted))
-      prevParagraphLike = false
-      continue
-    }
-
-    const ref = readReferenceDefinition(lines, i)
+    const ref = readReferenceDefinition(lines, cursor.pos)
     if (ref) {
       if (!prevParagraphLike) {
         const id = normalizeRefId(ref.id)
@@ -2532,12 +2594,12 @@ function extractReferences(lines: string[]) {
       }
 
       prevParagraphLike = false
-      i += ref.linesConsumed
+      cursor.advanceBy(ref.linesConsumed)
       continue
     }
 
     prevParagraphLike = !PARAGRAPH_BREAKS.test(line)
-    i++
+    cursor.advance()
   }
 
   return refs
@@ -2630,6 +2692,7 @@ function renderToken(token: Token, opts: Opts): string {
 }
 
 export function barkdown(input: string, opts: Opts = {}): string {
+  // Per spec, substitute null characters
   input = input.replaceAll('\u0000', '\uFFFD')
   const lines = input.split('\n')
   const refs = extractReferences(lines)
@@ -2638,6 +2701,7 @@ export function barkdown(input: string, opts: Opts = {}): string {
   return render(tokens, opts).replace(/^\n+/, '')
 }
 
+// Internal utilities are tested here
 if (import.meta.vitest) {
   const { describe, expect, it } = import.meta.vitest
 
@@ -2825,7 +2889,7 @@ if (import.meta.vitest) {
         href: '/foo bar',
         end: 10,
       })
-      expect(skipLinkWhitespace(parts)).toBe(11)
+      expect(parts.skipWhitespace(true)).toBe(11)
       expect(readLinkTitle(parts)).toStrictEqual({
         title: 'baz',
         end: 16,
