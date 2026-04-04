@@ -16,6 +16,7 @@
     "noImplicitAny": true,
     "noUncheckedIndexedAccess": true,
     "strict": true,
+    "erasableSyntaxOnly": true,
 
     // Transpiling
     "lib": ["ESNext", "DOM"],
