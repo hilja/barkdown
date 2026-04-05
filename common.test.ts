@@ -28,10 +28,8 @@ const activeSections = [
   'Indented code blocks',
   'Fenced code blocks',
   'List items',
-
-  // Broken sections:
-  // 'Raw HTML',
-  // 'HTML blocks',
+  'Raw HTML',
+  'HTML blocks',
 ]
 
 const commonMark = commonmarkTestSuite.latest.testCases.filter(testCase =>

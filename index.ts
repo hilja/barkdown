@@ -1,7 +1,7 @@
 // oxfmt-ignore
 type Token =
   | BlockquoteToken | BreakToken | CodeBlockToken | CodeToken | EmToken
-  | HeadingToken | HrToken | HtmlToken | ImgToken
+  | HeadingToken | HrToken | HtmlBlockToken | HtmlToken | ImgToken
   | LinkToken | ListItemToken | ListToken | ParagraphToken
   | StrongToken | TextToken
 
@@ -17,6 +17,7 @@ type CodeToken = { type: 'code'; code: string }
 type EmToken = { type: 'em'; children: Token[] }
 type HeadingToken = { type: 'heading'; level: number; children: Token[] }
 type HrToken = { type: 'hr' }
+type HtmlBlockToken = { type: 'html_block'; value: string }
 type HtmlToken = { type: 'html'; value: string }
 type ImgToken = { type: 'img'; alt: string; src: string; title?: string }
 type LinkToken = {
@@ -109,6 +110,7 @@ type GroupMap = {
   code: { code: string }
   codeBlock: { lang?: string; code: string }
   em: { text: string }
+  htmlBlock: { value: string; linesConsumed: number }
   hr: { marker: string }
   img: { alt: string; src: string }
   indentedCode: { code: string; indent?: string; linesConsumed: number }
@@ -127,7 +129,7 @@ export class Scanner {
     this.pos = start
   }
 
-  // --- core navigation ---
+  // Core navigation
   eof(): boolean {
     return this.pos >= this.text.length
   }
@@ -143,7 +145,7 @@ export class Scanner {
     this.pos = Math.min(this.pos + n, this.text.length)
   }
 
-  // --- conditional consumption ---
+  // Conditional consumption
   eat(char: string): boolean {
     if (this.peek() === char) {
       this.pos++
@@ -162,7 +164,7 @@ export class Scanner {
     return this.pos - start
   }
 
-  // --- lookahead helpers ---
+  // Lookahead helpers
   match(str: string): boolean {
     if (this.pos + str.length > this.text.length) return false
     return this.text.slice(this.pos, this.pos + str.length) === str
@@ -204,14 +206,15 @@ export class Scanner {
     return this.slice(start)
   }
 
-  // --- state management (very important for parsers) ---
+  // State management
   mark(): number {
     return this.pos
   }
   reset(pos: number): void {
     this.pos = pos
   }
-  // --- extraction helpers ---
+
+  // Extraction helpers
   slice(start: number, end = this.pos): string {
     return this.text.slice(start, end)
   }
@@ -230,38 +233,36 @@ const BLOCKQUOTE = /^ {0,3}>(?<text>.*)$/
 const FENCE =
   /^(?<indent> {0,3})(?:(?<backtickFence>`{3,})(?<backtickInfo>[^`]*)|(?<tildeFence>~{3,})(?<tildeInfo>.*))$/
 const INDENT = /^(?<indent> {4}| {0,3}\t)/
-const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 
 // Utils
 const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
 const EMAIL_AUTO_LINK =
   /^<(?<href>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
 const ORDERED_LIST_MARKER = /[0-9]{1,9}[.)]/
-/**
- * Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
- * with hard-wrapped numerals, we allow only lists starting with 1 to interrupt
- * paragraphs"
- */
+// Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
+// with hard-wrapped numerals, we allow only lists starting with 1 to interrupt
+// paragraphs"
 const PARAGRAPH_LIST_MARKER = /^(?:[-*+]|1(?:\.|\)))[ \t]+/
 const LIST_MARKER = /^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)/
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 const SETEXT_OPEN = /^ {0,3}(=+|-+)\s*$/
-const BREAKS = [
-  ATX.source,
-  BLOCKQUOTE.source,
-  FENCE.source,
-  HR.source,
-  HTML_COMMENT.source,
-]
-const PARAGRAPH_BREAKS = new RegExp(
-  [...BREAKS, PARAGRAPH_LIST_MARKER.source].join('|')
-)
-const STARTS_NESTED_BLOCK = new RegExp(
-  [...BREAKS, LIST_MARKER.source].join('|')
-)
-
+const COMPLETE_HTML_OPEN_TAG_LINE =
+  /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*(?:\s*=\s*(?:"[^"\n]*"|'[^'\n]*'|[^"'=<>`\s]+))?)*\s*\/?>\s*$/
+const COMPLETE_HTML_CLOSE_TAG_LINE = /^<\/[A-Za-z][A-Za-z0-9-]*\s*>\s*$/
+const HTML_BLOCK_TYPE_1_TAGS = new Set(['pre', 'script', 'style', 'textarea'])
+// oxfmt-ignore
+const HTML_BLOCK_TYPE_6_TAGS = new Set([
+  'address', 'article', 'aside', 'base', 'basefont', 'blockquote', 'body',
+  'caption', 'center', 'col', 'colgroup', 'dd', 'details', 'dialog', 'dir',
+  'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+  'frame', 'frameset', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header',
+  'hr', 'html', 'iframe', 'legend', 'li', 'link', 'main', 'menu', 'menuitem',
+  'nav', 'noframes', 'ol', 'optgroup', 'option', 'p', 'param', 'search',
+  'section', 'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'title',
+  'tr', 'track', 'ul',
+])
 const TAB_SIZE = 4
 
 function parseFenceLine(line: string) {
@@ -368,6 +369,135 @@ function isLinkTitleOpener(char?: string) {
   return !!char && ['"', "'", '('].includes(char)
 }
 
+type HtmlBlockMatch = {
+  kind: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  tag?: string
+}
+
+function stripHtmlBlockIndent(line: string) {
+  if (INDENT.test(line)) return
+  const indent = /^ {0,3}/.exec(line)?.[0] ?? ''
+  return line.slice(indent.length)
+}
+
+function findHtmlBlockTag(line: string, tags: ReadonlySet<string>) {
+  const stripped = stripHtmlBlockIndent(line)
+  if (stripped === undefined) return
+  const match = /^<\/?(?<tag>[A-Za-z][A-Za-z0-9-]*)(?=[\s>/]|$)/.exec(stripped)
+  const tag = match?.groups?.tag?.toLowerCase()
+
+  return tag && tags.has(tag) ? tag : undefined
+}
+
+function matchHtmlBlockStart(line: string): HtmlBlockMatch | null {
+  const stripped = stripHtmlBlockIndent(line)
+  if (stripped === undefined || stripped === '') return null
+
+  const type1 = /^<(?<tag>pre|script|style|textarea)(?=[\s>/]|$)/i.exec(
+    stripped
+  )
+  const type1Tag = type1?.groups?.tag?.toLowerCase()
+  if (type1Tag && HTML_BLOCK_TYPE_1_TAGS.has(type1Tag)) {
+    return { kind: 1, tag: type1Tag }
+  }
+
+  if (stripped.startsWith('<!--')) return { kind: 2 }
+  if (stripped.startsWith('<?')) return { kind: 3 }
+  if (stripped.startsWith('<![CDATA[')) return { kind: 5 }
+  if (/^<![A-Za-z]/.test(stripped)) return { kind: 4 }
+
+  const type6Tag = findHtmlBlockTag(line, HTML_BLOCK_TYPE_6_TAGS)
+  if (type6Tag) return { kind: 6, tag: type6Tag }
+
+  if (
+    COMPLETE_HTML_OPEN_TAG_LINE.test(stripped) ||
+    COMPLETE_HTML_CLOSE_TAG_LINE.test(stripped)
+  ) {
+    return { kind: 7 }
+  }
+
+  return null
+}
+
+function startsBlockThatInterruptsParagraphs(line: string) {
+  const htmlBlock = matchHtmlBlockStart(line)
+
+  return (
+    ATX.test(line) ||
+    BLOCKQUOTE.test(line) ||
+    FENCE.test(line) ||
+    HR.test(line) ||
+    (htmlBlock !== null && htmlBlock.kind !== 7)
+  )
+}
+
+function startsParagraphBreak(line: string) {
+  return (
+    startsBlockThatInterruptsParagraphs(line) ||
+    PARAGRAPH_LIST_MARKER.test(line)
+  )
+}
+
+function startsNestedBlock(line: string) {
+  return startsBlockThatInterruptsParagraphs(line) || LIST_MARKER.test(line)
+}
+
+function hasLiteralHtmlBlockCloseTag(line: string, tag: string) {
+  // Require a real closing tag boundary so `</scripture>` does not close
+  // a `<script>` block by accident.
+  return new RegExp(`</${tag}(?=[\\t >]|$)`, 'i').test(line)
+}
+
+function collectHtmlBlock(lines: string[], start: number) {
+  const match = matchHtmlBlockStart(lines[start] ?? '')
+  if (!match) return null
+
+  // Types 6-7 are line based and stop before the next blank line.
+  if (match.kind === 6 || match.kind === 7) {
+    let end = start
+    while (end < lines.length && (lines[end] ?? '').trim() !== '') end++
+
+    return {
+      value: lines.slice(start, end).join('\n'),
+      linesConsumed: end - start,
+    }
+  }
+
+  const out: string[] = []
+  let i = start
+
+  while (i < lines.length) {
+    const line = lines[i] ?? ''
+    out.push(line)
+    i++
+
+    // Types 1-5 keep literal content until their own closer.
+    if (match.kind === 1) {
+      if (hasLiteralHtmlBlockCloseTag(line, match.tag!)) break
+      continue
+    }
+
+    if (match.kind === 2) {
+      if (line.includes('-->')) break
+      continue
+    }
+
+    if (match.kind === 3) {
+      if (line.includes('?>')) break
+      continue
+    }
+
+    if (match.kind === 4) {
+      if (line.includes('>')) break
+      continue
+    }
+
+    if (line.includes(']]>')) break
+  }
+
+  return { value: out.join('\n'), linesConsumed: i - start }
+}
+
 const codeBlockRule: BlockRule<'codeBlock'> = {
   name: 'code_block',
   regex: FENCE,
@@ -468,14 +598,7 @@ function normalizeQuotedLine(rawText: string) {
 }
 
 function isLazyBlockquoteContinuation(line: string) {
-  return (
-    line.trim() !== '' &&
-    !ATX.test(line) &&
-    !FENCE.test(line) &&
-    !HR.test(line) &&
-    !HTML_COMMENT.test(line) &&
-    !PARAGRAPH_LIST_MARKER.test(line)
-  )
+  return line.trim() !== '' && !startsParagraphBreak(line)
 }
 
 function collectQuotedLines(
@@ -511,7 +634,7 @@ function collectQuotedLines(
     const prevStartsOtherBlock =
       !prevStartsNestedBlockquote &&
       !prevStartsNestedBlockInList &&
-      (PARAGRAPH_BREAKS.test(prev) ||
+      (startsParagraphBreak(prev) ||
         INDENT.test(prev) ||
         SETEXT_OPEN.test(prev))
 
@@ -629,16 +752,17 @@ function listRuleFactory(regexPart: RegExp): BlockRule<'listItem'> {
   }
 }
 
-const htmlCommentRule: BlockRule<any> = {
-  name: 'html_comment',
-  regex: HTML_COMMENT,
+const htmlBlockRule: BlockRule<'htmlBlock'> = {
+  name: 'html_block',
+  regex: /.*/,
   match(ctx) {
-    return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
+    const html = collectHtmlBlock(ctx.lines, ctx.index)
+    return html ? createMatch(ctx.line, html) : null
   },
-  handler(_groups, ctx) {
+  handler(group) {
     return {
-      token: createHtmlToken(`${ctx.line}\n`),
-      linesConsumed: 1,
+      token: createHtmlBlockToken(group.value),
+      linesConsumed: group.linesConsumed,
     }
   },
 }
@@ -656,8 +780,9 @@ const paragraphRule: BlockRule<any> = {
     while (i < lines.length) {
       const line = lines[i] ?? ''
 
-      // Interrupt paragraphs
-      if (PARAGRAPH_BREAKS.test(line)) break
+      // Keep paragraph interruption aligned with lazy continuation and list
+      // parsing so HTML blocks behave consistently everywhere.
+      if (startsParagraphBreak(line)) break
 
       // Setext heading
       if (out.length > 0 && SETEXT_OPEN.test(line)) break
@@ -711,8 +836,8 @@ const BLOCK_RULES: BlockRule<any>[] = [
   listRuleFactory(/[0-9]{1,9}\./),
   listRuleFactory(/[0-9]{1,9}\)/),
   blockquoteRule, // before setext
+  htmlBlockRule, // before setext and paragraph fallback
   setexRule,
-  htmlCommentRule,
   paragraphRule, // fallback last
 ]
 // Blockquotes reuse block parsing rules, excluding the paragraph fallback
@@ -722,11 +847,12 @@ function readHtmlToken(
   scanner: Scanner
 ): { end: number; token: HtmlToken } | undefined {
   const start = scanner.mark()
-  const match = readHtmlElement(scanner)
-  if (match) {
+
+  const close = readAnyHtmlCloseTag(scanner)
+  if (close) {
     return {
-      end: scanner.pos,
-      token: createHtmlToken(match.value),
+      end: close.end,
+      token: createHtmlToken(scanner.text.slice(start, close.end)),
     }
   }
 
@@ -736,8 +862,8 @@ function readHtmlToken(
   if (!open) return
 
   return {
-    end: scanner.pos,
-    token: createHtmlToken(scanner.text.slice(start, scanner.pos)),
+    end: open.end,
+    token: createHtmlToken(scanner.text.slice(start, open.end)),
   }
 }
 
@@ -1217,6 +1343,13 @@ function createHtmlToken(value: string): HtmlToken {
   }
 }
 
+function createHtmlBlockToken(value: string): HtmlBlockToken {
+  return {
+    type: 'html_block',
+    value,
+  }
+}
+
 function createAutoLinkToken(href: string): LinkToken {
   return {
     type: 'link',
@@ -1250,6 +1383,7 @@ function collectText(tokens: Token[]): string {
         case 'code_block':
         case 'hr':
         case 'html':
+        case 'html_block':
           return ''
         default:
           return ''
@@ -1824,14 +1958,61 @@ function parseLinkAt(scanner: Scanner): ParsedLinkMatch | undefined {
   return out
 }
 
+function isHtmlTagWhitespace(char?: string) {
+  return !!char && /[\t\n\f\r ]/.test(char)
+}
+
+function skipHtmlTagWhitespace(scanner: Scanner) {
+  const start = scanner.mark()
+  while (isHtmlTagWhitespace(scanner.peek())) scanner.advance()
+  return scanner.pos > start
+}
+
+function readHtmlAttributeName(scanner: Scanner): string | undefined {
+  const start = scanner.mark()
+  const first = scanner.peek()
+
+  if (!first || !/[A-Za-z:_]/.test(first)) return
+
+  scanner.advance()
+  while (/[A-Za-z0-9:._-]/.test(scanner.peek() ?? '')) scanner.advance()
+
+  return scanner.text.slice(start, scanner.pos)
+}
+
+function readHtmlAttributeValue(scanner: Scanner) {
+  const quote = scanner.peek()
+
+  if (quote === '"' || quote === "'") {
+    scanner.advance()
+
+    while (!scanner.eof()) {
+      const char = scanner.peek()
+      if (char === undefined) break
+
+      scanner.advance()
+      if (char === quote) return true
+    }
+
+    return false
+  }
+
+  const first = scanner.peek()
+  if (!first || /["'=<>`\s]/.test(first)) return false
+
+  scanner.advance()
+  while (!/["'=<>`\s]/.test(scanner.peek() ?? '')) scanner.advance()
+
+  return true
+}
+
 function readHtmlOpenTag(
   scanner: Scanner
 ): { end: number; tag: string } | undefined {
   const start = scanner.mark()
-  if (scanner.peek() !== '<') return
+  if (!scanner.eat('<')) return
 
-  scanner.advance()
-
+  const tagStart = scanner.mark()
   const first = scanner.peek()
   if (!first || !/[A-Za-z]/.test(first)) {
     scanner.reset(start)
@@ -1841,109 +2022,98 @@ function readHtmlOpenTag(
   scanner.advance()
   while (/[0-9A-Za-z-]/.test(scanner.peek() ?? '')) scanner.advance()
 
-  const tag = scanner.text.slice(start + 1, scanner.pos)
-  const next = scanner.peek()
-  if (next && next !== '>' && next !== '/' && !/\s/.test(next)) {
-    scanner.reset(start)
-    return
-  }
-
-  let quote: '"' | "'" | '' = ''
+  const tag = scanner.text.slice(tagStart, scanner.pos)
 
   while (!scanner.eof()) {
-    const char = scanner.peek()
-    if (char === undefined) break
+    if (scanner.eat('>')) return { tag, end: scanner.pos }
 
-    if (quote) {
-      if (char === quote) quote = ''
-      scanner.advance()
+    if (scanner.eat('/')) {
+      if (scanner.eat('>')) return { tag, end: scanner.pos }
+      scanner.reset(start)
+      return
+    }
+
+    if (!skipHtmlTagWhitespace(scanner)) {
+      scanner.reset(start)
+      return
+    }
+
+    if (scanner.eat('>')) return { tag, end: scanner.pos }
+
+    if (scanner.eat('/')) {
+      if (scanner.eat('>')) return { tag, end: scanner.pos }
+      scanner.reset(start)
+      return
+    }
+
+    if (!readHtmlAttributeName(scanner)) {
+      scanner.reset(start)
+      return
+    }
+
+    // Boolean attributes are valid, so if there is no `=`, leave any following
+    // whitespace for the next loop iteration to consume before the next
+    // attribute.
+    const afterName = scanner.mark()
+    skipHtmlTagWhitespace(scanner)
+
+    if (!scanner.eat('=')) {
+      scanner.reset(afterName)
       continue
     }
 
-    if (isQuoteDelimiter(char)) {
-      quote = char as '"' | "'"
-      scanner.advance()
-      continue
-    }
+    skipHtmlTagWhitespace(scanner)
 
-    if (char === '>') {
-      scanner.advance()
-      return { tag, end: scanner.pos }
+    if (!readHtmlAttributeValue(scanner)) {
+      scanner.reset(start)
+      return
     }
-
-    scanner.advance()
   }
 
   scanner.reset(start)
   return undefined
 }
 
-function readHtmlCloseTag(scanner: Scanner, tag: string): number | undefined {
+function readAnyHtmlCloseTag(
+  scanner: Scanner
+): { end: number; tag: string } | undefined {
   const start = scanner.mark()
-  if (scanner.peek() !== '<' || scanner.peek(1) !== '/') return
+  if (!scanner.match('</')) return
 
   scanner.advanceBy(2)
 
-  if (scanner.text.slice(scanner.pos, scanner.pos + tag.length) !== tag) {
-    scanner.reset(start)
-    return
-  }
-
-  scanner.advanceBy(tag.length)
-
-  const next = scanner.peek()
-  if (next && /[0-9A-Za-z-]/.test(next)) {
-    scanner.reset(start)
-    return
-  }
-
-  while (/\s/.test(scanner.peek() ?? '')) scanner.advance()
-
-  if (scanner.peek() !== '>') {
+  const tagStart = scanner.mark()
+  const first = scanner.peek()
+  if (!first || !/[A-Za-z]/.test(first)) {
     scanner.reset(start)
     return
   }
 
   scanner.advance()
-  return scanner.pos
-}
+  while (/[0-9A-Za-z-]/.test(scanner.peek() ?? '')) scanner.advance()
 
-function readHtmlElement(scanner: Scanner): BalancedResult | undefined {
-  const start = scanner.mark()
-  const open = readHtmlOpenTag(scanner)
-  if (!open) return
+  const tag = scanner.text.slice(tagStart, scanner.pos)
 
-  let depth = 1
+  while (isHtmlTagWhitespace(scanner.peek())) scanner.advance()
 
-  while (!scanner.eof()) {
-    const cursor = scanner.mark()
-
-    const closeEnd = readHtmlCloseTag(scanner, open.tag)
-    if (closeEnd) {
-      depth--
-      if (depth === 0) {
-        return {
-          value: scanner.text.slice(start, scanner.pos),
-          end: scanner.pos,
-        }
-      }
-      continue
-    }
-
-    scanner.reset(cursor)
-
-    const nested = readHtmlOpenTag(scanner)
-    if (nested?.tag === open.tag) {
-      depth++
-      continue
-    }
-
-    scanner.reset(cursor)
-    scanner.advance()
+  if (!scanner.eat('>')) {
+    scanner.reset(start)
+    return
   }
 
-  scanner.reset(start)
-  return undefined
+  return { tag, end: scanner.pos }
+}
+
+function readHtmlCloseTag(scanner: Scanner, tag: string): number | undefined {
+  const start = scanner.mark()
+  const close = readAnyHtmlCloseTag(scanner)
+
+  if (!close || close.tag !== tag) {
+    scanner.reset(start)
+    return
+  }
+
+  return close.end
 }
 
 function endsInsideHtmlTag(scanner: Scanner) {
@@ -1979,6 +2149,7 @@ function expandBreakTokens(tokens: Token[]): Token[] {
         case 'code_block':
         case 'hr':
         case 'html':
+        case 'html_block':
         case 'img':
           return [token]
         case 'blockquote':
@@ -2505,7 +2676,7 @@ function readListItem(
         sawBlank &&
         !hasContent &&
         normalized.trim() !== '' &&
-        !STARTS_NESTED_BLOCK.test(normalized) &&
+        !startsNestedBlock(normalized) &&
         !INDENT.test(normalized)
       ) {
         break
@@ -2521,7 +2692,7 @@ function readListItem(
     const canLazyContinueParagraph =
       !sawBlank &&
       line.trim() !== '' &&
-      !PARAGRAPH_BREAKS.test(line) &&
+      !startsParagraphBreak(line) &&
       !SETEXT_OPEN.test(line) &&
       !(
         LIST_MARKER.test(line.trimStart()) &&
@@ -2636,6 +2807,14 @@ function skipIndentedCodeBlock(scanner: BlockScanner) {
   return true
 }
 
+function skipHtmlBlock(scanner: BlockScanner) {
+  const html = collectHtmlBlock(scanner.lines, scanner.pos)
+  if (!html) return false
+
+  scanner.advanceBy(html.linesConsumed)
+  return true
+}
+
 function extractReferences(lines: string[]) {
   const refs: Refs = {}
   const cursor = new BlockScanner(lines)
@@ -2650,7 +2829,11 @@ function extractReferences(lines: string[]) {
       continue
     }
 
-    if (skipFencedBlock(cursor) || skipIndentedCodeBlock(cursor)) {
+    if (
+      skipFencedBlock(cursor) ||
+      skipIndentedCodeBlock(cursor) ||
+      skipHtmlBlock(cursor)
+    ) {
       prevParagraphLike = false
       continue
     }
@@ -2675,7 +2858,7 @@ function extractReferences(lines: string[]) {
       continue
     }
 
-    prevParagraphLike = !PARAGRAPH_BREAKS.test(line)
+    prevParagraphLike = !startsParagraphBreak(line)
     cursor.advance()
   }
 
@@ -2738,6 +2921,8 @@ function renderToken(token: Token, opts: Opts): string {
       return `<strong>${render(token.children, opts)}</strong>`
     case 'em':
       return `<em>${render(token.children, opts)}</em>`
+    case 'html_block':
+      return token.value.endsWith('\n') ? token.value : `${token.value}\n`
     case 'html':
       return token.value
     case 'text':
@@ -2890,14 +3075,43 @@ if (import.meta.vitest) {
       expect(close.pos).toBe(7)
     })
 
-    it('reads nested html tokens with scanner state', () => {
+    it('reads inline html tags without balancing elements', () => {
       const scanner = new Scanner('<a><a>x</a></a>')
 
       expect(readHtmlToken(scanner)).toStrictEqual({
+        end: 3,
+        token: { type: 'html', value: '<a>' },
+      })
+      expect(readHtmlToken(scanner)).toStrictEqual({
+        end: 6,
+        token: { type: 'html', value: '<a>' },
+      })
+      expect(scanner.advance()).toBe('x')
+      expect(readHtmlToken(scanner)).toStrictEqual({
+        end: 11,
+        token: { type: 'html', value: '</a>' },
+      })
+      expect(readHtmlToken(scanner)).toStrictEqual({
         end: 15,
-        token: { type: 'html', value: '<a><a>x</a></a>' },
+        token: { type: 'html', value: '</a>' },
       })
       expect(scanner.pos).toBe(15)
+    })
+
+    it('reads multiline inline html open tags with scanner state', () => {
+      const scanner = new Scanner(
+        '<a foo="bar" bam = \'baz <em>"</em>\'\n_boolean zoop:33=zoop:33 />'
+      )
+
+      expect(readHtmlToken(scanner)).toStrictEqual({
+        end: 63,
+        token: {
+          type: 'html',
+          value:
+            '<a foo="bar" bam = \'baz <em>"</em>\'\n_boolean zoop:33=zoop:33 />',
+        },
+      })
+      expect(scanner.pos).toBe(63)
     })
 
     it('reads code spans with scanner state', () => {
