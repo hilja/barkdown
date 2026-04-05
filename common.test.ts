@@ -23,6 +23,7 @@ const activeSections = [
   'Autolinks',
   'Tabs',
   'Entity and numeric character references',
+  'Backslash escapes',
 
   // Broken sections:
   // 'List items',
@@ -30,7 +31,6 @@ const activeSections = [
   // 'Indented code blocks',
   // 'Fenced code blocks',
   // 'Block quotes',
-  // 'Backslash escapes',
   // 'HTML blocks',
 ]
 

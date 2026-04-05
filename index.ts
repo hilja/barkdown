@@ -357,7 +357,9 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
     return {
       token: {
         type: 'code_block',
-        lang: group.lang ? decodeHtmlEntities(group.lang.trim()) : undefined,
+        lang: group.lang
+          ? decodeHtmlEntities(unescapeMdEscapes(group.lang.trim()))
+          : undefined,
         value: group.code,
         indent: false,
       },
