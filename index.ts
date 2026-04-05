@@ -126,7 +126,7 @@ type GroupMap = {
   indentedCode: { code: string; indent?: string; linesConsumed: number }
   listItem: { indent: string; marker: string; text: string }
   ref: { id: string; href: string }
-  setex: { text: string; underline: string }
+  setext: { text: string; underline: string }
   strike: { text: string }
   strong: { text: string }
 }
@@ -236,7 +236,7 @@ const LAZY_CONTINUATION = '\u001E'
 
 // Blocks
 const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
-const SETEX = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
+const SETEXT = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR =
   /^ {0,3}(?<marker>-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$/
 const BLOCKQUOTE = /^>(?<text>.*)$/
@@ -262,7 +262,17 @@ const LIST_MARKER = /^(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)/
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
-const SETEX_OPEN = /^ {0,3}(=+|-+)\s*$/
+const SETEXT_OPEN = /^ {0,3}(=+|-+)\s*$/
+const PARAGRAPH_BREAKS = new RegExp(
+  [
+    ATX.source,
+    BLOCKQUOTE.source,
+    FENCE.source,
+    HR.source,
+    HTML_COMMENT.source,
+    PARAGRAPH_LIST_MARKER.source,
+  ].join('|')
+)
 const TAB_SIZE = 4
 
 function advanceColumn(column: number, char: string) {
@@ -523,9 +533,9 @@ const atxRule: BlockRule<'atx'> = {
   },
 }
 
-const setexRule: BlockRule<'setex'> = {
-  name: 'setex',
-  regex: SETEX,
+const setexRule: BlockRule<'setext'> = {
+  name: 'setext',
+  regex: SETEXT,
   match(ctx) {
     return this.regex.exec(ctx.line + '\n' + ctx.next)
   },
@@ -533,7 +543,7 @@ const setexRule: BlockRule<'setex'> = {
     return {
       token: {
         type: 'heading',
-        // Setex headings only have two levels
+        // Setext headings only have two levels
         level: group.underline[0] === '=' ? 1 : 2,
         children: tokenizeInline(group.text, ctx.refs),
       },
@@ -590,17 +600,6 @@ const htmlCommentRule: BlockRule<any> = {
   },
 }
 
-const PARAGRAPH_BREAKS = new RegExp(
-  [
-    ATX.source,
-    BLOCKQUOTE.source,
-    FENCE.source,
-    HR.source,
-    HTML_COMMENT.source,
-    PARAGRAPH_LIST_MARKER.source,
-  ].join('|')
-)
-
 const paragraphRule: BlockRule<any> = {
   name: 'paragraph',
   regex: /.*/,
@@ -618,7 +617,7 @@ const paragraphRule: BlockRule<any> = {
       if (PARAGRAPH_BREAKS.test(line)) break
 
       // Setext heading
-      if (out.length > 0 && SETEX_OPEN.test(line)) break
+      if (out.length > 0 && SETEXT_OPEN.test(line)) break
 
       // Blank lines end the current paragraph so the next paragraph can be
       // wrapped separately
@@ -629,10 +628,10 @@ const paragraphRule: BlockRule<any> = {
     }
 
     const underline = lines[i] ?? ''
-    const isSetex = out.length > 0 && SETEX_OPEN.test(underline)
+    const isSetext = out.length > 0 && SETEXT_OPEN.test(underline)
 
     return {
-      token: isSetex
+      token: isSetext
         ? {
             type: 'heading',
             level: underline.trimStart()[0] === '=' ? 1 : 2,
@@ -642,12 +641,12 @@ const paragraphRule: BlockRule<any> = {
             type: 'paragraph',
             children: tokenizeInlineWithBreaks(out, refs, true),
           },
-      linesConsumed: i - index + (isSetex ? 1 : 0),
+      linesConsumed: i - index + (isSetext ? 1 : 0),
     }
   },
 }
 
-// Order is critical here, most of the things have to come before setex,
+// Order is critical here, most of the things have to come before setext,
 // otherwise an hr --- after a list turns the list into an h2
 const BLOCK_RULES: BlockRule<any>[] = [
   codeBlockRule, // must be first
@@ -655,12 +654,12 @@ const BLOCK_RULES: BlockRule<any>[] = [
   atxRule,
   hrRule,
   // Individual list rules because mixed bullets start a new list
-  listRuleFactory(/-/), // lists before setex
+  listRuleFactory(/-/), // lists before setext
   listRuleFactory(/\*/),
   listRuleFactory(/\+/),
   listRuleFactory(/[0-9]+\./),
   listRuleFactory(/[0-9]+\)/),
-  blockquoteRule, // before setex
+  blockquoteRule, // before setext
   setexRule,
   htmlCommentRule,
   paragraphRule, // fallback last
