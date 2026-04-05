@@ -23,17 +23,15 @@ const activeSections = [
   'Autolinks',
   'Tabs',
 
-  // Pretty broken:
+  // Broken sections:
+  // 'Entity and numeric character references',
   // 'List items',
   // 'Raw HTML',
   // 'Indented code blocks',
-
-  // These cause an infinite loop:
   // 'Fenced code blocks',
   // 'Block quotes',
   // 'Backslash escapes',
   // 'HTML blocks',
-  // 'Entity and numeric character references',
 ]
 
 const commonMark = commonmarkTestSuite.latest.testCases.filter(testCase =>

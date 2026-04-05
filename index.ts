@@ -613,6 +613,14 @@ const paragraphRule: BlockRule<any> = {
       i++
     }
 
+    // If a line looks like a block opener to `PARAGRAPH_BREAKS` but no earlier
+    // block rule matched it, still consume that line so block parsing can't
+    // return a zero-length match and loop forever on the same input.
+    if (out.length === 0 && (lines[index] ?? '').trim() !== '') {
+      out.push(lines[index] ?? '')
+      i++
+    }
+
     const underline = lines[i] ?? ''
     const isSetext = out.length > 0 && SETEXT_OPEN.test(underline)
 
@@ -1062,6 +1070,12 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
       QUOTE_RULES
     )
     if (block) {
+      if (block.linesConsumed <= 0) {
+        throw new Error(
+          `Blockquote block matched without consuming input: ${cursor.peek() ?? ''}`
+        )
+      }
+
       tokens.push(block.token)
       cursor.advanceBy(block.linesConsumed)
       continue
@@ -2022,6 +2036,10 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
       }
 
       throw new Error(`No match for block: ${ctx.line}`)
+    }
+
+    if (block.linesConsumed <= 0) {
+      throw new Error(`Block matched without consuming input: ${ctx.line}`)
     }
 
     tokens.push(block.token)
