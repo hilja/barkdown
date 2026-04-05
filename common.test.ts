@@ -3,33 +3,34 @@ import { test, expect } from 'vitest'
 
 import { barkdown } from './index.js'
 
+// All test sections, comment out to target tests
 const activeSections = [
-  'Lists',
-  'ATX headings',
-  'Thematic breaks',
-  'Paragraphs',
-  'Inlines',
-  'Emphasis and strong emphasis',
-  'Precedence',
-  'Textual content',
-  'Soft line breaks',
-  'Hard line breaks',
-  'Blank lines',
-  'Setext headings',
-  'Images',
-  'Code spans',
-  'Link reference definitions',
-  'Links',
-  'Autolinks',
   'Tabs',
-  'Entity and numeric character references',
   'Backslash escapes',
-  'Block quotes',
+  'Entity and numeric character references',
+  'Precedence',
+  'Thematic breaks',
+  'ATX headings',
+  'Setext headings',
   'Indented code blocks',
   'Fenced code blocks',
-  'List items',
-  'Raw HTML',
   'HTML blocks',
+  'Link reference definitions',
+  'Paragraphs',
+  'Blank lines',
+  'Block quotes',
+  'List items',
+  'Lists',
+  'Inlines',
+  'Code spans',
+  'Emphasis and strong emphasis',
+  'Links',
+  'Images',
+  'Autolinks',
+  'Raw HTML',
+  'Hard line breaks',
+  'Soft line breaks',
+  'Textual content',
 ]
 
 const commonMark = commonmarkTestSuite.latest.testCases.filter(testCase =>
@@ -40,7 +41,7 @@ test.for(commonMark)(
   '$section $example: $markdown',
   async ({ markdown, html, section, example }, { annotate }) => {
     const actual = barkdown(markdown)
-    // These are printed out by the clean reporter
+    // These are printed out by the clean reporter in `scripts/clean.ts`
     await annotate(
       JSON.stringify({
         id: `${section} ${example}`,
@@ -49,13 +50,6 @@ test.for(commonMark)(
         actual: actual,
       })
     )
-
-    // Debug helpers, JSON.stringify shows new lines and tabs
-    // console.log(markdown)
-    // console.log(JSON.stringify(markdown))
-    // console.log('actual  :', JSON.stringify(actual))
-    // console.log('expected:', JSON.stringify(html))
-
     expect(actual).toBe(html)
   }
 )

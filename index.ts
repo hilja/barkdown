@@ -4,7 +4,6 @@ type Token =
   | HeadingToken | HrToken | HtmlBlockToken | HtmlToken | ImgToken
   | LinkToken | ListItemToken | ListToken | ParagraphToken
   | StrongToken | TextToken
-
 type BlockquoteToken = { type: 'blockquote'; children: Token[] }
 type BreakToken = { type: 'break' }
 type CodeBlockToken = {
@@ -69,10 +68,7 @@ type BlockCtx = {
 export type Opts = {
   targetBlank?: boolean
 }
-type BalancedResult = {
-  end: number
-  value: string
-}
+type BalancedResult = { end: number; value: string }
 type ParsedLinkMatch =
   | {
       type: 'inline'
@@ -369,6 +365,11 @@ function isLinkTitleOpener(char?: string) {
   return !!char && ['"', "'", '('].includes(char)
 }
 
+// CommonMark defines seven HTML block start conditions and numbers them
+// "types" 1-7. We keep that numbering here so the parser logic can mirror the
+// spec directly: 1 = literal-content tags (`pre`/`script`/`style`/`textarea`),
+// 2 = comments, 3 = processing instructions, 4 = declarations, 5 = CDATA,
+// 6 = block-tag starts, 7 = complete open/close tags on their own line.
 type HtmlBlockMatch = {
   kind: 1 | 2 | 3 | 4 | 5 | 6 | 7
   tag?: string
@@ -853,6 +854,20 @@ function readHtmlToken(
     return {
       end: close.end,
       token: createHtmlToken(scanner.text.slice(start, close.end)),
+    }
+  }
+
+  scanner.reset(start)
+
+  const special =
+    readHtmlComment(scanner) ??
+    readHtmlProcessingInstruction(scanner) ??
+    readHtmlCdata(scanner) ??
+    readHtmlDeclaration(scanner)
+  if (special) {
+    return {
+      end: special.end,
+      token: createHtmlToken(scanner.text.slice(start, special.end)),
     }
   }
 
@@ -1470,24 +1485,12 @@ type MdUrl = { href: string; title?: string }
 const CHAR_REG_BASE = /&(?:#(?:x|X)[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/
 const CHAR_REG = new RegExp(CHAR_REG_BASE, 'g')
 const CHAR_REG_START = new RegExp(`^${CHAR_REG_BASE.source}`)
-// TODO: proper decoder, this is insufficient and verbose
+// TODO: proper decoder, this is insufficient, just enough for the tests
+// oxfmt-ignore
 const CHAR_MAP: Record<string, string> = {
-  AElig: 'Æ',
-  ClockwiseContourIntegral: '∲',
-  Dcaron: 'Ď',
-  DifferentialD: 'ⅆ',
-  HilbertSpace: 'ℋ',
-  amp: '&',
-  apos: "'",
-  auml: 'ä',
-  copy: '©',
-  frac34: '¾',
-  gt: '>',
-  lt: '<',
-  nbsp: '\u00A0',
-  ngE: '≧̸',
-  ouml: 'ö',
-  quot: '"',
+  AElig: 'Æ', amp: '&', apos: "'", auml: 'ä',ClockwiseContourIntegral: '∲',
+  copy: '©', Dcaron: 'Ď', DifferentialD: 'ⅆ', frac34: '¾', gt: '>',
+  HilbertSpace: 'ℋ', lt: '<', nbsp: '\u00A0', ngE: '≧̸', ouml: 'ö', quot: '"',
 }
 
 function decodeHtmlEntities(val: string) {
@@ -2102,6 +2105,100 @@ function readAnyHtmlCloseTag(
   }
 
   return { tag, end: scanner.pos }
+}
+
+function readHtmlComment(scanner: Scanner): { end: number } | undefined {
+  const start = scanner.mark()
+  if (!scanner.match('<!--')) return
+
+  scanner.advanceBy(4)
+
+  // CommonMark keeps the legacy `<!-->` and `<!--->` forms as inline raw HTML,
+  // so treat those short forms as complete tokens before scanning for `-->`.
+  if (scanner.eat('>')) return { end: scanner.pos }
+  if (scanner.match('->')) {
+    scanner.advanceBy(2)
+    return { end: scanner.pos }
+  }
+
+  while (!scanner.eof()) {
+    if (scanner.match('-->')) {
+      scanner.advanceBy(3)
+      return { end: scanner.pos }
+    }
+
+    scanner.advance()
+  }
+
+  scanner.reset(start)
+  return undefined
+}
+
+function readHtmlProcessingInstruction(
+  scanner: Scanner
+): { end: number } | undefined {
+  const start = scanner.mark()
+  if (!scanner.match('<?')) return
+
+  scanner.advanceBy(2)
+
+  while (!scanner.eof()) {
+    if (scanner.match('?>')) {
+      scanner.advanceBy(2)
+      return { end: scanner.pos }
+    }
+
+    scanner.advance()
+  }
+
+  scanner.reset(start)
+  return undefined
+}
+
+function readHtmlCdata(scanner: Scanner): { end: number } | undefined {
+  const start = scanner.mark()
+  if (!scanner.match('<![CDATA[')) return
+
+  scanner.advanceBy(9)
+
+  while (!scanner.eof()) {
+    if (scanner.match(']]>')) {
+      scanner.advanceBy(3)
+      return { end: scanner.pos }
+    }
+
+    scanner.advance()
+  }
+
+  scanner.reset(start)
+  return undefined
+}
+
+function readHtmlDeclaration(scanner: Scanner): { end: number } | undefined {
+  const start = scanner.mark()
+  if (!scanner.eat('<') || !scanner.eat('!')) {
+    scanner.reset(start)
+    return
+  }
+
+  const first = scanner.peek()
+  // CommonMark raw HTML declarations use an uppercase declaration name like
+  // `<!DOCTYPE ...>` or `<!ELEMENT ...>`, so reject lowercase/bogus forms.
+  if (!first || !/[A-Z]/.test(first)) {
+    scanner.reset(start)
+    return
+  }
+
+  scanner.advance()
+  while (/[0-9A-Z-]/.test(scanner.peek() ?? '')) scanner.advance()
+
+  while (!scanner.eof()) {
+    if (scanner.eat('>')) return { end: scanner.pos }
+    scanner.advance()
+  }
+
+  scanner.reset(start)
+  return undefined
 }
 
 function readHtmlCloseTag(scanner: Scanner, tag: string): number | undefined {
@@ -2899,20 +2996,9 @@ function renderToken(token: Token, opts: Opts): string {
     case 'heading':
       return `<h${token.level}>${render(token.children, opts).trim()}</h${token.level}>\n`
     case 'paragraph':
-      const { children } = token
-      const child = children[0]
-      // A single inline HTML tag on its own line should stay raw HTML, but
-      // multiline HTML-like text is still paragraph content in our parser
-      if (
-        children.length === 1 &&
-        child?.type === 'html' &&
-        !child.value.includes('\n')
-      ) {
-        return `${child.value}\n`
-      }
       // Trim only trailing paragraph whitespace so decoded leading refs like
       // `&#9;` still render as leading tab characters
-      return `<p>${render(children, opts).trimEnd()}</p>\n`
+      return `<p>${render(token.children, opts).trimEnd()}</p>\n`
     case 'hr':
       return '<hr />\n'
     case 'break':
@@ -3112,6 +3198,27 @@ if (import.meta.vitest) {
         },
       })
       expect(scanner.pos).toBe(63)
+    })
+
+    it('reads inline html special forms with scanner state', () => {
+      for (const value of [
+        '<!-- this is a --\ncomment - with hyphens -->',
+        '<!-->',
+        '<!--->',
+        '<?php echo $a; ?>',
+        '<!ELEMENT br EMPTY>',
+        '<![CDATA[>&<]]>',
+      ]) {
+        const scanner = new Scanner(value)
+
+        // These special forms are raw HTML inline tokens even when they are not
+        // regular open or close tags.
+        expect(readHtmlToken(scanner)).toStrictEqual({
+          end: value.length,
+          token: { type: 'html', value },
+        })
+        expect(scanner.pos).toBe(value.length)
+      }
     })
 
     it('reads code spans with scanner state', () => {
