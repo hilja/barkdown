@@ -1,7 +1,7 @@
 // oxfmt-ignore
 type Token =
   | BlockquoteToken | BreakToken | CodeBlockToken | CodeToken | EmToken
-  | HeadingToken | HrToken | HtmlToken | ImgToken | InlineRootToken
+  | HeadingToken | HrToken | HtmlToken | ImgToken
   | LinkToken | ListItemToken | ListToken | ParagraphToken | StrikeToken
   | StrongToken | TextToken
 
@@ -19,7 +19,6 @@ type HeadingToken = { type: 'heading'; level: number; children: Token[] }
 type HrToken = { type: 'hr' }
 type HtmlToken = { type: 'html'; value: string }
 type ImgToken = { type: 'img'; alt: string; src: string; title?: string }
-type InlineRootToken = { type: 'inline_root'; children: Token[] }
 type LinkToken = {
   type: 'link'
   href: string
@@ -76,11 +75,9 @@ type InlineCtx = {
 /**
  * Parser options.
  *
- * - `inline`: render without wrapping block content in paragraphs
  * - `targetBlank`: add `target="_blank"` and `rel="noreferrer"` to links
  */
 export type Opts = {
-  inline?: boolean
   targetBlank?: boolean
 }
 type BalancedResult = {
@@ -233,8 +230,7 @@ export class Scanner {
   }
 }
 
-// Line break placeholder
-const BREAK = '__BREAK__'
+// Line break placeholder used during inline token expansion
 const BREAK_SENTINEL = '\u001F'
 const LAZY_CONTINUATION = '\u001E'
 
@@ -611,7 +607,7 @@ const paragraphRule: BlockRule<any> = {
   match(ctx) {
     return ctx.line.trim() === '' ? null : this.regex.exec(ctx.line)
   },
-  handler(_groups, { lines, index, opts, refs }) {
+  handler(_groups, { lines, index, refs }) {
     const out: string[] = []
     let i = index
 
@@ -621,29 +617,19 @@ const paragraphRule: BlockRule<any> = {
       // Interrupt paragraphs
       if (PARAGRAPH_BREAKS.test(line)) break
 
-      // Setex heading
-      if (!opts.inline && out.length > 0 && SETEX_OPEN.test(line)) {
-        break
-      }
+      // Setext heading
+      if (out.length > 0 && SETEX_OPEN.test(line)) break
 
-      // In block mode, blank lines end the current paragraph so the next
-      // paragraph can be wrapped separately. In inline mode, keep collecting
-      // and turn blank lines into <br /> markers instead
-      if (line.trim() === '') {
-        if (!opts.inline) break
-
-        const next = lines[i + 1] ?? ''
-        if (next.trim() !== '') out.push(BREAK)
-        i++
-        continue
-      }
+      // Blank lines end the current paragraph so the next paragraph can be
+      // wrapped separately
+      if (line.trim() === '') break
 
       out.push(line)
       i++
     }
 
     const underline = lines[i] ?? ''
-    const isSetex = !opts.inline && out.length > 0 && SETEX_OPEN.test(underline)
+    const isSetex = out.length > 0 && SETEX_OPEN.test(underline)
 
     return {
       token: isSetex
@@ -653,8 +639,8 @@ const paragraphRule: BlockRule<any> = {
             children: tokenizeInline(out.join('\n'), refs),
           }
         : {
-            type: opts.inline ? 'inline_root' : 'paragraph',
-            children: tokenizeInlineWithBreaks(out, refs, !opts.inline),
+            type: 'paragraph',
+            children: tokenizeInlineWithBreaks(out, refs, true),
           },
       linesConsumed: i - index + (isSetex ? 1 : 0),
     }
@@ -679,8 +665,7 @@ const BLOCK_RULES: BlockRule<any>[] = [
   htmlCommentRule,
   paragraphRule, // fallback last
 ]
-// Blockquotes reuse block parsing, but inline-only fallback is handled
-// separately
+// Blockquotes reuse block parsing rules, excluding the paragraph fallback
 const QUOTE_RULES = BLOCK_RULES.slice(0, -1)
 
 function readHtmlToken(
@@ -1227,7 +1212,6 @@ function collectText(tokens: Token[]): string {
         case 'strong':
         case 'strike':
         case 'link':
-        case 'inline_root':
         case 'paragraph':
         case 'heading':
         case 'blockquote':
@@ -1274,7 +1258,6 @@ function createTextToken(value: string): TextToken {
  * `close` characters, handling nested occurrences of `open` and `close`
  * gracefully
  */
-
 function readBalanced(
   scanner: Scanner,
   open: string,
@@ -1955,7 +1938,6 @@ function expandBreakTokens(tokens: Token[]): Token[] {
         case 'blockquote':
         case 'em':
         case 'heading':
-        case 'inline_root':
         case 'link':
         case 'paragraph':
         case 'strike':
@@ -1986,23 +1968,17 @@ function tokenizeInlineWithBreaks(
 ): Token[] {
   let segment = ''
   let seen = false
-  let pendingBreaks = 0
+  let pendingHardBreaks = 0
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ''
     if (line.trim() === '') continue
 
-    // Delay placeholder breaks until real content follows
-    if (line === BREAK) {
-      if (seen || segment !== '') pendingBreaks++
-      continue
-    }
-
     // Hard line breaks, a double-space or a backslash, trim them out from the
     // line though. But inside code spans and HTML tags line endings are kept
     // literal.
-    const followsHardBreak = pendingBreaks > 0
-    const continuesLine = pendingBreaks === 0 && (seen || segment !== '')
+    const followsHardBreak = pendingHardBreaks > 0
+    const continuesLine = seen || segment !== ''
     const insideCodeSpan =
       continuesLine && endsInsideCodeSpan(new Scanner(segment))
     const insideHtmlTag =
@@ -2025,10 +2001,10 @@ function tokenizeInlineWithBreaks(
         ? trimInlineSegment(new Scanner(line))
         : line
 
-    if (pendingBreaks > 0) {
+    if (pendingHardBreaks > 0) {
       segment = segment.replace(/[ \t]+$/u, '')
-      segment += BREAK_SENTINEL.repeat(pendingBreaks)
-      pendingBreaks = 0
+      segment += BREAK_SENTINEL.repeat(pendingHardBreaks)
+      pendingHardBreaks = 0
     } else if (
       continuesLine &&
       (preserveSoftBreaks || insideCodeSpan || insideHtmlTag)
@@ -2042,8 +2018,8 @@ function tokenizeInlineWithBreaks(
     segment += hasHardBreak ? cleanLine : normalizedLine
     seen = true
 
-    // Delay hard breaks too so trailing artifacts are dropped in one place
-    if (hasHardBreak) pendingBreaks++
+    // Delay hard breaks so trailing artifacts are dropped in one place
+    if (hasHardBreak) pendingHardBreaks++
   }
 
   const text = preserveSoftBreaks
@@ -2645,8 +2621,6 @@ function renderToken(token: Token, opts: Opts): string {
       return '<hr />\n'
     case 'break':
       return '<br />\n'
-    case 'inline_root':
-      return render(token.children, opts)
     case 'strong':
       return `<strong>${render(token.children, opts)}</strong>`
     case 'strike':
@@ -2909,6 +2883,66 @@ if (import.meta.vitest) {
         title: 'Baz',
         linesConsumed: 1,
       })
+    })
+  })
+
+  describe('block parsing', () => {
+    function parseBlocks(input: string): Token[] {
+      const lines = input.split('\n')
+      return tokenizeBlocks(lines, extractReferences(lines), {})
+    }
+
+    it('parses normal paragraphs as paragraph tokens', () => {
+      expect(parseBlocks('Foo [bar](/bar)')).toStrictEqual([
+        {
+          type: 'paragraph',
+          children: [
+            { type: 'text', value: 'Foo ' },
+            {
+              type: 'link',
+              href: '/bar',
+              title: undefined,
+              children: [{ type: 'text', value: 'bar' }],
+            },
+          ],
+        },
+      ])
+    })
+
+    it('splits paragraphs on blank lines', () => {
+      expect(parseBlocks('Foo\n\nBar')).toStrictEqual([
+        {
+          type: 'paragraph',
+          children: [{ type: 'text', value: 'Foo' }],
+        },
+        {
+          type: 'paragraph',
+          children: [{ type: 'text', value: 'Bar' }],
+        },
+      ])
+    })
+
+    it('parses setext headings when interrupted by an underline', () => {
+      expect(parseBlocks('Title\n---')).toStrictEqual([
+        {
+          type: 'heading',
+          level: 2,
+          children: [{ type: 'text', value: 'Title' }],
+        },
+      ])
+    })
+
+    it('keeps hard line breaks inside paragraphs', () => {
+      expect(parseBlocks('foo  \nbar')).toStrictEqual([
+        {
+          type: 'paragraph',
+          children: [
+            { type: 'text', value: 'foo' },
+            { type: 'break' },
+            { type: 'text', value: 'bar' },
+          ],
+        },
+      ])
     })
   })
 }
