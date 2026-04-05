@@ -19,11 +19,12 @@
     "erasableSyntaxOnly": true,
 
     // Transpiling
+    "declaration": true,
     "lib": ["ESNext", "DOM"],
     "module": "NodeNext",
     "moduleResolution": "nodenext",
+    "noEmit": true,
     "outDir": "dist",
-    "declaration": true,
     "target": "ES2024",
 
     "types": ["vite/client", "vitest/importMeta"]

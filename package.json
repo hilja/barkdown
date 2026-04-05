@@ -15,7 +15,7 @@
   "sideEffects": false,
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsgo -p tsconfig.prod.json",
+    "build": "tsdown",
     "format": "oxfmt",
     "lint": "oxlint --type-check",
     "test:common": "vitest --reporter=scripts/clean.ts common.test.ts",
