@@ -227,16 +227,15 @@ const SETEXT = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR =
   /^ {0,3}(?<marker>-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$/
 const BLOCKQUOTE = /^ {0,3}>(?<text>.*)$/
-const FENCE = /^(?<fence>`{3,}|~{3,})(?:[ \t]+(?<lang>[^`]*?))?[ \t]*$/
+const FENCE =
+  /^(?<indent> {0,3})(?:(?<backtickFence>`{3,})(?<backtickInfo>[^`]*)|(?<tildeFence>~{3,})(?<tildeInfo>.*))$/
 const INDENT = /^(?<indent> {4}| {0,3}\t)/
 const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 
-// Inline (y = sticky regex)
+// Utils
 const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
 const EMAIL_AUTO_LINK =
   /^<(?<href>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
-
-// Utils
 const ORDERED_LIST_MARKER = /[0-9]+[.)]/
 /**
  * Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
@@ -260,6 +259,38 @@ const PARAGRAPH_BREAKS = new RegExp(
   ].join('|')
 )
 const TAB_SIZE = 4
+
+function parseFenceLine(line: string) {
+  const groups = FENCE.exec(line)?.groups
+  if (!groups) return null
+  const {
+    backtickFence,
+    backtickInfo = '',
+    tildeFence,
+    tildeInfo = '',
+    indent = '',
+  } = groups
+
+  const fence = backtickFence ?? tildeFence
+  if (!fence) return null
+
+  return {
+    indent: indent.length,
+    fence,
+    info: backtickFence ? backtickInfo : tildeInfo,
+  }
+}
+
+function isClosingFenceLine(line: string, openFence: string) {
+  const parsed = parseFenceLine(line)
+  if (!parsed) return false
+
+  return (
+    parsed.fence[0] === openFence[0] &&
+    parsed.fence.length >= openFence.length &&
+    parsed.info.trim() === ''
+  )
+}
 
 function advanceColumn(column: number, char: string) {
   return char === '\t' ? column + TAB_SIZE - (column % TAB_SIZE) : column + 1
@@ -338,35 +369,39 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
   regex: FENCE,
   match({ lines, index: start }) {
     const first = lines[start] ?? ''
-    const open = FENCE.exec(first)
-    if (!open?.groups) return null
+    const open = parseFenceLine(first)
+    if (!open) return null
 
-    const { fence, lang } = open.groups
     for (let i = start + 1; i < lines.length; i++) {
-      if (lines[i] !== fence) continue
+      if (!isClosingFenceLine(lines[i] ?? '', open.fence)) continue
 
-      const codeLines = lines.slice(start + 1, i)
+      const codeLines = lines
+        .slice(start + 1, i)
+        .map(line => consumeColumns(line, open.indent))
       const code = codeLines.length > 0 ? `${codeLines.join('\n')}\n` : ''
       const full = lines.slice(start, i + 1).join('\n')
-      return createMatch(full, { code, lang })
+      return createMatch(full, { code, lang: open.info })
     }
 
     // An unclosed fence consumes to the end of the container/input. When the
     // original markdown ends with a trailing newline, `split('\n')` leaves a
     // final empty line entry that should not become code content
-    const codeLines =
+    const codeLines = (
       lines.at(-1) === '' ? lines.slice(start + 1, -1) : lines.slice(start + 1)
+    ).map(line => consumeColumns(line, open.indent))
     const code = codeLines.length > 0 ? `${codeLines.join('\n')}\n` : ''
     const full = lines.slice(start).join('\n')
-    return createMatch(full, { code, lang })
+    return createMatch(full, { code, lang: open.info })
   },
   handler(group, _ctx, match) {
+    const info = group.lang
+      ? decodeHtmlEntities(unescapeMdEscapes(group.lang)).trim()
+      : ''
+
     return {
       token: {
         type: 'code_block',
-        lang: group.lang
-          ? decodeHtmlEntities(unescapeMdEscapes(group.lang.trim()))
-          : undefined,
+        lang: info === '' ? undefined : info.split(/[ \t]+/, 1)[0],
         value: group.code,
         indent: false,
       },
@@ -379,44 +414,33 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
   name: 'indented_code',
   regex: INDENT,
   match({ lines, index: start }) {
-    let code = ''
+    const codeLines: string[] = []
     let open = false
     let linesConsumed = 0
 
     for (let i = start; i < lines.length; i++) {
-      let line = lines[i] ?? ''
+      const line = lines[i] ?? ''
 
-      if (line === '' && open) {
-        const next = lines[i + 1] ?? ''
-        if (next !== '' && !this.regex.exec(next)) break
-
-        const last = lines.length === i + 1
-        code += last ? '' : '\n'
+      if (line.trim() === '' && open && !this.regex.exec(line)) {
+        codeLines.push('')
         linesConsumed++
         continue
       }
 
       const groups = getGroups<'indentedCode'>(this.regex.exec(line))
-      if (!groups) break
+      if (!groups?.indent) break
 
-      if ((groups.indent?.length ?? 0) > 0) open = true
-
-      if (open) {
-        // Last line can have a line-ending which is not indented and it needs
-        // to be included
-        if (line !== '' && !groups.indent) break
-      } else {
-        open = false
-        break
-      }
-      // Trim the indentation by visual columns so tabs are handled correctly
-      line = groups.indent ? consumeColumns(line, 4) : line
-      code += `${line}\n`
+      open = true
+      codeLines.push(consumeColumns(line, 4))
       linesConsumed++
     }
 
-    if (code.length === 0 || code === '\n') return null
+    while (codeLines[0] === '') codeLines.shift()
+    while (codeLines.at(-1) === '') codeLines.pop()
 
+    if (!open || codeLines.length === 0) return null
+
+    const code = `${codeLines.join('\n')}\n`
     return createMatch(code, { code, linesConsumed })
   },
   handler(group, _ctx, _match) {
@@ -885,32 +909,14 @@ function readBacktickRun(
   return { end: scanner.pos, ticks: scanner.pos - start }
 }
 
-function normalizeCodeSpan({
-  raw,
-  ticks,
-  before = '',
-  after = '',
-}: {
-  raw: string
-  ticks: number
-  before?: string
-  after?: string
-}): string {
+function normalizeCodeSpan(raw: string): string {
   let code = raw.replaceAll('\n', ' ')
 
   // Collapse exactly one surrounding space, but only regular spaces and only
   // when there is a non-space character inside
-  if (code.startsWith(' ') && code.endsWith(' ') && /[^ ]/.test(code)) {
+  const hasNonSpace = /[^ ]/.test(code)
+  if (code.startsWith(' ') && code.endsWith(' ') && hasNonSpace) {
     code = code.slice(1, -1)
-  }
-
-  // Multi-backtick spans preserve shorter backtick runs as literal code, but
-  // only for the simple standalone case. If the span is multiline or touches
-  // surrounding text, keep the content as-is.
-  const touchesText = /[0-9A-Za-z]/.test(before) || /[0-9A-Za-z]/.test(after)
-  if (ticks > 1 && !raw.includes('`') && !/[\r\n]/.test(raw) && !touchesText) {
-    const wrapper = '`'.repeat(ticks - 1)
-    code = wrapper + code + wrapper
   }
 
   return code
@@ -935,12 +941,7 @@ function readCodeSpan(
     if (close.ticks === open.ticks) {
       return {
         end: scanner.pos,
-        code: normalizeCodeSpan({
-          raw: text.slice(open.end, closeStart),
-          ticks: open.ticks,
-          before: text[start - 1],
-          after: scanner.peek(),
-        }),
+        code: normalizeCodeSpan(text.slice(open.end, closeStart)),
       }
     }
   }
@@ -2385,12 +2386,12 @@ function hasLooseListItem(bodyLines: string[], children: Token[]) {
 
   for (let i = 0; i < bodyLines.length; i++) {
     const line = lineAt(bodyLines, i)
-    const groups = FENCE.exec(line)?.groups
+    const parsedFence = parseFenceLine(line)
 
-    if (groups?.fence) {
+    if (parsedFence) {
       if (!fence) {
-        fence = groups.fence
-      } else if (groups.fence === fence) {
+        fence = parsedFence.fence
+      } else if (isClosingFenceLine(line, fence)) {
         fence = ''
       }
       continue
@@ -2398,18 +2399,19 @@ function hasLooseListItem(bodyLines: string[], children: Token[]) {
 
     if (fence || line.trim() !== '') continue
 
-    sawBlank = true
-
     const next = findNextNonBlankLine(bodyLines, i + 1)
     if (next < 0) continue
+
+    sawBlank = true
 
     let prev = i - 1
     while (prev >= 0 && lineAt(bodyLines, prev).trim() === '') prev--
 
-    const prevLine = lineAt(bodyLines, prev).trimStart()
-    const nextLine = lineAt(bodyLines, next).trimStart()
+    const prevMarker = LIST_MARKER.test(lineAt(bodyLines, prev).trimStart())
+    const nextMarker = LIST_MARKER.test(lineAt(bodyLines, next).trimStart())
 
-    if (!LIST_MARKER.test(prevLine) && !LIST_MARKER.test(nextLine)) return true
+    if (!prevMarker && !nextMarker) return true
+    if (!prevMarker && nextMarker) return true
   }
 
   return (
@@ -2539,11 +2541,16 @@ function parseList(
 }
 
 function skipFencedBlock(scanner: BlockScanner) {
-  const open = FENCE.exec(scanner.peek() ?? '')?.groups?.fence
+  const open = parseFenceLine(scanner.peek() ?? '')
   if (!open) return false
 
   scanner.advance()
-  while (!scanner.eof() && scanner.peek() !== open) scanner.advance()
+  while (
+    !scanner.eof() &&
+    !isClosingFenceLine(scanner.peek() ?? '', open.fence)
+  ) {
+    scanner.advance()
+  }
   if (!scanner.eof()) scanner.advance()
 
   return true

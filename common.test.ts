@@ -25,12 +25,12 @@ const activeSections = [
   'Entity and numeric character references',
   'Backslash escapes',
   'Block quotes',
+  'Indented code blocks',
+  'Fenced code blocks',
 
   // Broken sections:
   // 'List items',
   // 'Raw HTML',
-  // 'Indented code blocks',
-  // 'Fenced code blocks',
   // 'HTML blocks',
 ]
 
