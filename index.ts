@@ -12,7 +12,7 @@ type CodeBlockToken = {
   lang?: string
   value: string
 }
-type CodeToken = { type: 'code'; code: string }
+type CodeToken = { type: 'code'; text: string }
 type EmToken = { type: 'em'; children: Token[] }
 type HeadingToken = { type: 'heading'; level: number; children: Token[] }
 type HrToken = { type: 'hr' }
@@ -35,7 +35,7 @@ type ListToken = {
 }
 type ParagraphToken = { type: 'paragraph'; children: Token[] }
 type StrongToken = { type: 'strong'; children: Token[] }
-type TextToken = { type: 'text'; value: string }
+type TextToken = { type: 'text'; text: string }
 
 type BlockRule<K extends keyof GroupMap> = {
   name: string
@@ -962,10 +962,10 @@ function normalizeInlineTokens(tokens: Token[]) {
   const out: Token[] = []
 
   for (const token of tokens) {
-    if (token.type === 'text' && token.value === '') continue
+    if (token.type === 'text' && token.text === '') continue
     const prev = out.at(-1)
     if (token.type === 'text' && prev?.type === 'text') {
-      prev.value += token.value
+      prev.text += token.text
       continue
     }
     out.push(token)
@@ -1024,13 +1024,13 @@ function processEmphasis(tokens: Token[], delimiters: DelimiterRun[]) {
 
         opener.length -= used
         closer.length -= used
-        opener.token.value = opener.token.value.slice(0, opener.length)
-        closer.token.value = closer.token.value.slice(used)
+        opener.token.text = opener.token.text.slice(0, opener.length)
+        closer.token.text = closer.token.text.slice(used)
 
         const replacement: Token[] = []
-        if (opener.token.value !== '') replacement.push(opener.token)
+        if (opener.token.text !== '') replacement.push(opener.token)
         replacement.push(wrapped)
-        if (closer.token.value !== '') replacement.push(closer.token)
+        if (closer.token.text !== '') replacement.push(closer.token)
 
         tokens.splice(
           openerIndex,
@@ -1075,7 +1075,7 @@ function normalizeCodeSpan(raw: string): string {
 
 function readCodeSpan(
   scanner: Scanner
-): { end: number; code: string } | undefined {
+): { end: number; text: string } | undefined {
   const text = scanner.text
   const start = scanner.mark()
   const open = readBacktickRun(scanner)
@@ -1092,7 +1092,7 @@ function readCodeSpan(
     if (close.ticks === open.ticks) {
       return {
         end: scanner.pos,
-        code: normalizeCodeSpan(text.slice(open.end, closeStart)),
+        text: normalizeCodeSpan(text.slice(open.end, closeStart)),
       }
     }
   }
@@ -1141,8 +1141,7 @@ function hasLaterCodeSpan(text: string, start: number): boolean {
 
   while (!scanner.eof()) {
     const codeStart = scanner.mark()
-    const code = readCodeSpan(scanner)
-    if (code) return true
+    if (readCodeSpan(scanner)) return true
 
     scanner.reset(codeStart)
 
@@ -1160,8 +1159,7 @@ function endsInsideCodeSpan(scanner: Scanner): boolean {
 
   while (!scanner.eof()) {
     const codeStart = scanner.mark()
-    const code = readCodeSpan(scanner)
-    if (code) continue
+    if (readCodeSpan(scanner)) continue
 
     scanner.reset(codeStart)
 
@@ -1378,9 +1376,8 @@ function collectText(tokens: Token[]): string {
     .map(token => {
       switch (token.type) {
         case 'text':
-          return token.value
         case 'code':
-          return token.code
+          return token.text
         case 'img':
           return token.alt
         case 'em':
@@ -1421,10 +1418,10 @@ function createImageToken(
   }
 }
 
-function createTextToken(value: string): TextToken {
+function createTextToken(text: string): TextToken {
   return {
     type: 'text',
-    value,
+    text,
   }
 }
 
@@ -2224,7 +2221,7 @@ function endsInsideHtmlTag(scanner: Scanner) {
 }
 
 function splitBreakTextToken(token: TextToken): Token[] {
-  const parts = token.value.split(BREAK_SENTINEL)
+  const parts = token.text.split(BREAK_SENTINEL)
   const tokens: Token[] = []
 
   for (let i = 0; i < parts.length; i++) {
@@ -2430,7 +2427,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       const codeStart = scanner.mark()
       const code = readCodeSpan(scanner)
       if (code) {
-        tokens.push({ type: 'code', code: code.code })
+        tokens.push({ type: 'code', text: code.text })
         continue
       }
 
@@ -3012,7 +3009,7 @@ function renderToken(token: Token, opts: Opts): string {
     case 'html':
       return token.value
     case 'text':
-      return esc(token.value)
+      return esc(token.text)
     case 'link':
       const href = () => {
         try {
@@ -3032,7 +3029,7 @@ function renderToken(token: Token, opts: Opts): string {
     case 'blockquote':
       return `<blockquote>\n${render(token.children, opts)}</blockquote>\n`
     case 'code':
-      return `<code>${esc(token.code)}</code>`
+      return `<code>${esc(token.text)}</code>`
     case 'code_block': {
       const codeClass = token.lang ? ` class="language-${token.lang}"` : ''
       return `<pre><code${codeClass}>${esc(token.value)}</code></pre>\n`
@@ -3099,7 +3096,7 @@ if (import.meta.vitest) {
         token: {
           type: 'link',
           href: 'mailto:a@b.com',
-          children: [{ type: 'text', value: 'a@b.com' }],
+          children: [{ type: 'text', text: 'a@b.com' }],
         },
       })
       expect(scanner.pos).toBe(9)
@@ -3112,7 +3109,7 @@ if (import.meta.vitest) {
         end: 3,
         delimiter: {
           char: '*',
-          token: { type: 'text', value: '***' },
+          token: { type: 'text', text: '***' },
           length: 3,
           canOpen: true,
           canClose: false,
@@ -3226,7 +3223,7 @@ if (import.meta.vitest) {
 
       expect(readCodeSpan(scanner)).toStrictEqual({
         end: 5,
-        code: 'foo',
+        text: 'foo',
       })
       expect(scanner.pos).toBe(5)
     })
@@ -3263,13 +3260,13 @@ if (import.meta.vitest) {
 
     it('keeps double tildes as literal text', () => {
       expect(tokenizeInline('~~foo~~', {})).toStrictEqual([
-        { type: 'text', value: '~~foo~~' },
+        { type: 'text', text: '~~foo~~' },
       ])
       expect(tokenizeInline('a ~~b~~ c', {})).toStrictEqual([
-        { type: 'text', value: 'a ~~b~~ c' },
+        { type: 'text', text: 'a ~~b~~ c' },
       ])
       expect(tokenizeInline('~~', {})).toStrictEqual([
-        { type: 'text', value: '~~' },
+        { type: 'text', text: '~~' },
       ])
     })
 
@@ -3277,36 +3274,36 @@ if (import.meta.vitest) {
       expect(tokenizeInline('*foo* **bar**', {})).toStrictEqual([
         {
           type: 'em',
-          children: [{ type: 'text', value: 'foo' }],
+          children: [{ type: 'text', text: 'foo' }],
         },
-        { type: 'text', value: ' ' },
+        { type: 'text', text: ' ' },
         {
           type: 'strong',
-          children: [{ type: 'text', value: 'bar' }],
+          children: [{ type: 'text', text: 'bar' }],
         },
       ])
     })
 
     it('parses emphasis around literal tildes', () => {
       expect(tokenizeInline('~~ *foo* ~~ **bar**', {})).toStrictEqual([
-        { type: 'text', value: '~~ ' },
+        { type: 'text', text: '~~ ' },
         {
           type: 'em',
-          children: [{ type: 'text', value: 'foo' }],
+          children: [{ type: 'text', text: 'foo' }],
         },
-        { type: 'text', value: ' ~~ ' },
+        { type: 'text', text: ' ~~ ' },
         {
           type: 'strong',
-          children: [{ type: 'text', value: 'bar' }],
+          children: [{ type: 'text', text: 'bar' }],
         },
       ])
     })
 
     it('tokenizes hard breaks with scanner-based inline helpers', () => {
       expect(tokenizeInlineWithBreaks(['foo  ', 'bar'], {})).toStrictEqual([
-        { type: 'text', value: 'foo' },
+        { type: 'text', text: 'foo' },
         { type: 'break' },
-        { type: 'text', value: 'bar' },
+        { type: 'text', text: 'bar' },
       ])
     })
 
@@ -3356,12 +3353,12 @@ if (import.meta.vitest) {
         {
           type: 'paragraph',
           children: [
-            { type: 'text', value: 'Foo ' },
+            { type: 'text', text: 'Foo ' },
             {
               type: 'link',
               href: '/bar',
               title: undefined,
-              children: [{ type: 'text', value: 'bar' }],
+              children: [{ type: 'text', text: 'bar' }],
             },
           ],
         },
@@ -3372,11 +3369,11 @@ if (import.meta.vitest) {
       expect(parseBlocks('Foo\n\nBar')).toStrictEqual([
         {
           type: 'paragraph',
-          children: [{ type: 'text', value: 'Foo' }],
+          children: [{ type: 'text', text: 'Foo' }],
         },
         {
           type: 'paragraph',
-          children: [{ type: 'text', value: 'Bar' }],
+          children: [{ type: 'text', text: 'Bar' }],
         },
       ])
     })
@@ -3386,7 +3383,7 @@ if (import.meta.vitest) {
         {
           type: 'heading',
           level: 2,
-          children: [{ type: 'text', value: 'Title' }],
+          children: [{ type: 'text', text: 'Title' }],
         },
       ])
     })
@@ -3396,9 +3393,9 @@ if (import.meta.vitest) {
         {
           type: 'paragraph',
           children: [
-            { type: 'text', value: 'foo' },
+            { type: 'text', text: 'foo' },
             { type: 'break' },
-            { type: 'text', value: 'bar' },
+            { type: 'text', text: 'bar' },
           ],
         },
       ])
