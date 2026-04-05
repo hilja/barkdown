@@ -208,6 +208,7 @@ export class Scanner {
     return this.pos
   }
   readUntil(fn: (char: string) => boolean, includeMatch = false): string {
+    const start = this.pos
     while (!this.eof()) {
       if (this.peek() === undefined) break
       if (fn(this.peek()!)) {
@@ -216,7 +217,7 @@ export class Scanner {
       }
       this.advance()
     }
-    return this.slice(this.pos)
+    return this.slice(start)
   }
 
   // --- state management (very important for parsers) ---
