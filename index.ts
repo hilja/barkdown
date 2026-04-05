@@ -2,7 +2,7 @@
 type Token =
   | BlockquoteToken | BreakToken | CodeBlockToken | CodeToken | EmToken
   | HeadingToken | HrToken | HtmlToken | ImgToken
-  | LinkToken | ListItemToken | ListToken | ParagraphToken | StrikeToken
+  | LinkToken | ListItemToken | ListToken | ParagraphToken
   | StrongToken | TextToken
 
 type BlockquoteToken = { type: 'blockquote'; children: Token[] }
@@ -34,7 +34,6 @@ type ListToken = {
   items: ListItemToken[]
 }
 type ParagraphToken = { type: 'paragraph'; children: Token[] }
-type StrikeToken = { type: 'strike'; children: Token[] }
 type StrongToken = { type: 'strong'; children: Token[] }
 type TextToken = { type: 'text'; value: string }
 
@@ -51,15 +50,6 @@ type BlockRule<K extends keyof GroupMap> = {
     linesConsumed: number
   }
 }
-type InlineRule<K extends keyof GroupMap> = {
-  name: string
-  regex: RegExp
-  handler: (
-    groups: GroupMap[K],
-    ctx: InlineCtx,
-    match: RegExpExecArray
-  ) => Token
-}
 type Refs = Record<string, MdUrl>
 type BlockCtx = {
   index: number
@@ -69,9 +59,7 @@ type BlockCtx = {
   opts: Opts
   refs: Refs
 }
-type InlineCtx = {
-  refs: Refs
-}
+
 /**
  * Parser options.
  *
@@ -127,7 +115,6 @@ type GroupMap = {
   listItem: { indent: string; marker: string; text: string }
   ref: { id: string; href: string }
   setext: { text: string; underline: string }
-  strike: { text: string }
   strong: { text: string }
 }
 
@@ -245,7 +232,6 @@ const INDENT = /^(?<indent> {4}| {0,3}\t)/
 const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 
 // Inline (y = sticky regex)
-const STRIKE = /(?:~~(?<text>[^~].*?)~~)/y
 const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
 const EMAIL_AUTO_LINK =
   /^<(?<href>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
@@ -707,19 +693,6 @@ function readAutolink(
     token: createAutoLinkToken(href),
   }
 }
-
-const strikeRule: InlineRule<'strike'> = {
-  name: 'strike',
-  regex: STRIKE,
-  handler(group, ctx) {
-    return {
-      type: 'strike',
-      children: tokenizeInline(group.text, ctx.refs),
-    }
-  },
-}
-
-const INLINE_RULES: InlineRule<any>[] = [strikeRule]
 
 type DelimiterRun = {
   char: '*' | '_'
@@ -1209,7 +1182,6 @@ function collectText(tokens: Token[]): string {
           return token.alt
         case 'em':
         case 'strong':
-        case 'strike':
         case 'link':
         case 'paragraph':
         case 'heading':
@@ -1939,7 +1911,6 @@ function expandBreakTokens(tokens: Token[]): Token[] {
         case 'heading':
         case 'link':
         case 'paragraph':
-        case 'strike':
         case 'strong':
         case 'list_item':
           return [{ ...token, children: expandBreakTokens(token.children) }]
@@ -2061,7 +2032,7 @@ function tokenizeBlocks(lines: string[], refs: Refs, opts: Opts): Token[] {
 }
 
 /**
- * Tokenizes inline text, applying inline rules from `INLINE_RULES`.
+ * Tokenizes inline text using the built-in inline scanners.
  */
 function tokenizeInline(text: string, refs: Refs): Token[] {
   const tokens: Token[] = []
@@ -2070,7 +2041,6 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 
   while (!scanner.eof()) {
     const start = scanner.pos
-    let matched = false
 
     // Handle escapes
     const escaped = readEscape(scanner)
@@ -2204,29 +2174,7 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       continue
     }
 
-    // Parse rest of the rules with regex
-    for (const rule of INLINE_RULES) {
-      // Important! Set the lastIndex to cursor before calling exec. Because
-      // of sticky regex (y), if using global (g) we'd have to clone
-      rule.regex.lastIndex = scanner.pos
-      const match = rule.regex.exec(text)
-      if (!match) continue
-
-      const nextCursor = rule.regex.lastIndex
-      // Must advance or risk an infinite loop
-      if (nextCursor <= scanner.pos) {
-        throw new Error(`Inline rule "${rule.name}" did not advance cursor`)
-      }
-
-      tokens.push(rule.handler(match.groups, { refs }, match))
-      scanner.reset(nextCursor)
-      matched = true
-      break
-    }
-
-    if (!matched) {
-      tokens.push(createTextToken(scanner.advance()!))
-    }
+    tokens.push(createTextToken(scanner.advance()!))
   }
 
   return processEmphasis(tokens, delimiters)
@@ -2622,8 +2570,6 @@ function renderToken(token: Token, opts: Opts): string {
       return '<br />\n'
     case 'strong':
       return `<strong>${render(token.children, opts)}</strong>`
-    case 'strike':
-      return `<s>${render(token.children, opts)}</s>`
     case 'em':
       return `<em>${render(token.children, opts)}</em>`
     case 'html':
@@ -2828,6 +2774,18 @@ if (import.meta.vitest) {
       expect(text.peek()).toBe('>')
     })
 
+    it('keeps double tildes as literal text', () => {
+      expect(tokenizeInline('~~foo~~', {})).toStrictEqual([
+        { type: 'text', value: '~~foo~~' },
+      ])
+      expect(tokenizeInline('a ~~b~~ c', {})).toStrictEqual([
+        { type: 'text', value: 'a ~~b~~ c' },
+      ])
+      expect(tokenizeInline('~~', {})).toStrictEqual([
+        { type: 'text', value: '~~' },
+      ])
+    })
+
     it('tokenizes emphasis with scanner-based delimiter runs', () => {
       expect(tokenizeInline('*foo* **bar**', {})).toStrictEqual([
         {
@@ -2835,6 +2793,21 @@ if (import.meta.vitest) {
           children: [{ type: 'text', value: 'foo' }],
         },
         { type: 'text', value: ' ' },
+        {
+          type: 'strong',
+          children: [{ type: 'text', value: 'bar' }],
+        },
+      ])
+    })
+
+    it('parses emphasis around literal tildes', () => {
+      expect(tokenizeInline('~~ *foo* ~~ **bar**', {})).toStrictEqual([
+        { type: 'text', value: '~~ ' },
+        {
+          type: 'em',
+          children: [{ type: 'text', value: 'foo' }],
+        },
+        { type: 'text', value: ' ~~ ' },
         {
           type: 'strong',
           children: [{ type: 'text', value: 'bar' }],
