@@ -227,7 +227,7 @@ const SETEXT = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR =
   /^ {0,3}(?<marker>-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$/
 const BLOCKQUOTE = /^>(?<text>.*)$/
-const FENCE = /^(?<fence>`{3,}|~{3,})(?<lang>[\w-]+)?$/
+const FENCE = /^(?<fence>`{3,}|~{3,})(?:[ \t]+(?<lang>[^`]*?))?[ \t]*$/
 const INDENT = /^(?<indent> {4}| {0,3}\t)/
 const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 
@@ -357,7 +357,7 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
     return {
       token: {
         type: 'code_block',
-        lang: group.lang,
+        lang: group.lang ? decodeHtmlEntities(group.lang.trim()) : undefined,
         value: group.code,
         indent: false,
       },
@@ -1292,14 +1292,25 @@ function peekBalanced(
 
 type MdUrl = { href: string; title?: string }
 
-const CHAR_REG = /&(?:#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/g
+const CHAR_REG_BASE = /&(?:#(?:x|X)[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/
+const CHAR_REG = new RegExp(CHAR_REG_BASE, 'g')
+const CHAR_REG_START = new RegExp(`^${CHAR_REG_BASE.source}`)
 const CHAR_MAP: Record<string, string> = {
+  AElig: 'Æ',
+  ClockwiseContourIntegral: '∲',
+  Dcaron: 'Ď',
+  DifferentialD: 'ⅆ',
+  HilbertSpace: 'ℋ',
   amp: '&',
   apos: "'",
   auml: 'ä',
+  copy: '©',
+  frac34: '¾',
   gt: '>',
   lt: '<',
   nbsp: '\u00A0',
+  ngE: '≧̸',
+  ouml: 'ö',
   quot: '"',
 }
 
@@ -1308,9 +1319,17 @@ function decodeHtmlEntities(val: string) {
     // &gt; -> gt
     const body = match.slice(1, -1)
     if (body.startsWith('#')) {
-      const [offset, radix] = body[1] === 'x' ? [16, 2] : [10, 1]
-      const code = Number.parseInt(body.slice(offset), radix)
-      return Number.isNaN(code) ? match : String.fromCodePoint(code)
+      const hex = body[1]?.toLowerCase() === 'x'
+      const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10)
+      if (code === 0) return '\uFFFD'
+      if (
+        Number.isNaN(code) ||
+        code > 0x10ffff ||
+        (code >= 0xd800 && code <= 0xdfff)
+      ) {
+        return match
+      }
+      return String.fromCodePoint(code)
     }
     return CHAR_MAP[body] ?? match
   })
@@ -2067,6 +2086,20 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
       continue
     }
 
+    // Decode character references as text tokens during inline scanning.
+    // This keeps e.g. `&#42;` from being reinterpreted later as `*` emphasis.
+    if (scanner.peek() === '&') {
+      const match = CHAR_REG_START.exec(text.slice(start))?.[0]
+      if (match) {
+        const decoded = decodeHtmlEntities(match)
+        if (decoded !== match) {
+          scanner.advanceBy(match.length)
+          tokens.push(createTextToken(decoded))
+          continue
+        }
+      }
+    }
+
     // Handle HTML and auto-links
     if (scanner.peek() === '<') {
       const autolink = readAutolink(scanner)
@@ -2581,7 +2614,20 @@ function renderToken(token: Token, opts: Opts): string {
     case 'heading':
       return `<h${token.level}>${render(token.children, opts).trim()}</h${token.level}>\n`
     case 'paragraph':
-      return `<p>${render(token.children, opts).trim()}</p>\n`
+      const { children } = token
+      const child = children[0]
+      // A single inline HTML tag on its own line should stay raw HTML, but
+      // multiline HTML-like text is still paragraph content in our parser
+      if (
+        children.length === 1 &&
+        child?.type === 'html' &&
+        !child.value.includes('\n')
+      ) {
+        return `${child.value}\n`
+      }
+      // Trim only trailing paragraph whitespace so decoded leading refs like
+      // `&#9;` still render as leading tab characters
+      return `<p>${render(children, opts).trimEnd()}</p>\n`
     case 'hr':
       return '<hr />\n'
     case 'break':

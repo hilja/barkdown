@@ -22,9 +22,9 @@ const activeSections = [
   'Links',
   'Autolinks',
   'Tabs',
+  'Entity and numeric character references',
 
   // Broken sections:
-  // 'Entity and numeric character references',
   // 'List items',
   // 'Raw HTML',
   // 'Indented code blocks',
