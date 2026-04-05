@@ -2741,7 +2741,7 @@ if (import.meta.vitest) {
         end: 9,
         token: {
           type: 'link',
-          href: 'a@b.com',
+          href: 'mailto:a@b.com',
           children: [{ type: 'text', value: 'a@b.com' }],
         },
       })
