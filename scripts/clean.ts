@@ -36,9 +36,12 @@ export default class CleanReporter implements Reporter {
         console.log('All tests passed!')
         return
       }
-      console.log('Failed tests:\n')
 
-      for (const test of module.children.tests()) {
+      const tests = [...module.children.tests()]
+      const failureCount = tests.filter(test => !test.ok()).length
+      console.log(`${failureCount} failed tests:\n`)
+
+      for (const test of tests) {
         if (test.ok()) continue
         for (const { message } of test.annotations()) {
           for (const [key, val] of Object.entries(parseAnnotations(message))) {
