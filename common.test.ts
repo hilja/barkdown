@@ -27,9 +27,9 @@ const activeSections = [
   'Block quotes',
   'Indented code blocks',
   'Fenced code blocks',
+  'List items',
 
   // Broken sections:
-  // 'List items',
   // 'Raw HTML',
   // 'HTML blocks',
 ]

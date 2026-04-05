@@ -236,28 +236,32 @@ const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
 const AUTO_LINK = /^<(?<href>[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+)>/
 const EMAIL_AUTO_LINK =
   /^<(?<href>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/
-const ORDERED_LIST_MARKER = /[0-9]+[.)]/
+const ORDERED_LIST_MARKER = /[0-9]{1,9}[.)]/
 /**
  * Notice the 1: "In order to solve the problem of unwanted lists in paragraphs
  * with hard-wrapped numerals, we allow only lists starting with 1 to interrupt
  * paragraphs"
  */
-const PARAGRAPH_LIST_MARKER = /^(?:[-*+]|1(\.|\)))[ \t]+/
-const LIST_MARKER = /^(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)/
+const PARAGRAPH_LIST_MARKER = /^(?:[-*+]|1(?:\.|\)))[ \t]+/
+const LIST_MARKER = /^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)/
 const ATX_CLOSING = /(?<!\\)\s+#+\s*$/
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const HARD_BREAK = /(?:  |\\)$/
 const SETEXT_OPEN = /^ {0,3}(=+|-+)\s*$/
+const BREAKS = [
+  ATX.source,
+  BLOCKQUOTE.source,
+  FENCE.source,
+  HR.source,
+  HTML_COMMENT.source,
+]
 const PARAGRAPH_BREAKS = new RegExp(
-  [
-    ATX.source,
-    BLOCKQUOTE.source,
-    FENCE.source,
-    HR.source,
-    HTML_COMMENT.source,
-    PARAGRAPH_LIST_MARKER.source,
-  ].join('|')
+  [...BREAKS, PARAGRAPH_LIST_MARKER.source].join('|')
 )
+const STARTS_NESTED_BLOCK = new RegExp(
+  [...BREAKS, LIST_MARKER.source].join('|')
+)
+
 const TAB_SIZE = 4
 
 function parseFenceLine(line: string) {
@@ -497,10 +501,16 @@ function collectQuotedLines(
     // must not attach to lines that already start another block construct.
     // Nested block quotes are the exception here: a line like `> > > foo`
     // becomes `>> foo` after stripping one quote marker, and the following lazy
-    // line should still continue that innermost quoted paragraph
+    // line should still continue that innermost quoted paragraph. The same
+    // applies when a quoted line starts a list item whose content begins with a
+    // nested block quote.
     const prevStartsNestedBlockquote = BLOCKQUOTE.test(prev)
+    // Almost same reg as LIST_MARKER, but not quite
+    const prevList = getListItem(/(?:[-*+]|[0-9]{1,9}[.)])/, prev)
+    const prevStartsNestedBlockInList = BLOCKQUOTE.test(prevList?.text ?? '')
     const prevStartsOtherBlock =
       !prevStartsNestedBlockquote &&
+      !prevStartsNestedBlockInList &&
       (PARAGRAPH_BREAKS.test(prev) ||
         INDENT.test(prev) ||
         SETEXT_OPEN.test(prev))
@@ -698,8 +708,8 @@ const BLOCK_RULES: BlockRule<any>[] = [
   listRuleFactory(/-/), // lists before setext
   listRuleFactory(/\*/),
   listRuleFactory(/\+/),
-  listRuleFactory(/[0-9]+\./),
-  listRuleFactory(/[0-9]+\)/),
+  listRuleFactory(/[0-9]{1,9}\./),
+  listRuleFactory(/[0-9]{1,9}\)/),
   blockquoteRule, // before setext
   setexRule,
   htmlCommentRule,
@@ -2270,15 +2280,13 @@ function tokenizeInline(text: string, refs: Refs): Token[] {
 function getListStartPosition(regex: RegExp, prev: string, marker: string) {
   const prevGroup = getListItem(regex, prev)
   const listIndex = Number.parseInt(marker, 10)
-  const prevListIndex = prevGroup
-    ? Number.parseInt(prevGroup.marker, 10)
-    : undefined
   // In a list like so:
   // - 1. foo
   // - 2. bar
   // - 3) baz
-  // Baz should start a new list, check it from previousIndex
-  const hasStart = !prevListIndex && !Number.isNaN(listIndex) && listIndex > 1
+  // baz should start a new list. We only emit `start` for the first item of a
+  // new ordered list, and we must preserve `0` because CommonMark allows it.
+  const hasStart = !prevGroup && !Number.isNaN(listIndex) && listIndex !== 1
 
   return hasStart ? listIndex : undefined
 }
@@ -2337,18 +2345,6 @@ function getIndent(line: string) {
   return indent
 }
 
-function normalizeListContinuation(
-  line: string,
-  contentIndent: number,
-  listIndent: number
-) {
-  const indent = getIndent(line)
-  const strip =
-    indent >= contentIndent ? contentIndent : Math.max(listIndent, indent - 1)
-
-  return stripListIndent(line, strip)
-}
-
 function isSameListIndent(indent: number, listIndent: number) {
   return indent >= listIndent && indent <= listIndent + 3
 }
@@ -2365,26 +2361,52 @@ function getListItem(regexPart: RegExp, line: string) {
   if (!match) return null
 
   const marker = match[0]
+  const indentWidth = getIndent(indent)
+
+  // List markers only open a list when they appear within the container's
+  // first three columns. Deeper indentation turns marker-looking text into
+  // paragraph content, which preserves lazy continuations like `    - e`.
+  if (indentWidth > 3) return null
+
   scanner.advanceBy(marker.length)
 
   const rawText = line.slice(scanner.pos)
   if (rawText !== '' && !isInlineWhitespace(rawText[0])) return null
 
+  const blank = rawText.trim() === ''
+  const rawPadding = rawText === '' ? 0 : getIndent(rawText)
+  // CommonMark uses the actual post-marker padding to decide where later lines
+  // in the item need to line up. When the first line is blank we fall back to
+  // `marker + 1`, and when there are more than four spaces the extra indent
+  // belongs to the item's content instead of the marker padding.
+  const padding = blank ? 1 : rawPadding > 4 ? 1 : rawPadding
+  const contentIndent = indentWidth + marker.length + padding
+
   return {
     indent,
+    indentWidth,
     marker,
-    text:
-      rawText === ''
-        ? ''
-        : consumeColumns(rawText, 1, getIndent(indent) + marker.length, true),
+    contentIndent,
+    blank,
+    text: blank
+      ? ''
+      : consumeColumns(rawText, padding, indentWidth + marker.length, true),
   }
 }
 
 function hasLooseListItem(bodyLines: string[], children: Token[]) {
   let fence = ''
   let sawBlank = false
+  let start = 0
+  let end = bodyLines.length - 1
 
-  for (let i = 0; i < bodyLines.length; i++) {
+  // Leading and trailing blank lines can come from marker-only items, but they
+  // do not make a list loose on their own. Only blank lines between actual
+  // blocks should affect tight/loose rendering.
+  while (start <= end && lineAt(bodyLines, start).trim() === '') start++
+  while (end >= start && lineAt(bodyLines, end).trim() === '') end--
+
+  for (let i = start; i <= end; i++) {
     const line = lineAt(bodyLines, i)
     const parsedFence = parseFenceLine(line)
 
@@ -2400,12 +2422,12 @@ function hasLooseListItem(bodyLines: string[], children: Token[]) {
     if (fence || line.trim() !== '') continue
 
     const next = findNextNonBlankLine(bodyLines, i + 1)
-    if (next < 0) continue
+    if (next < 0 || next > end) continue
 
     sawBlank = true
 
     let prev = i - 1
-    while (prev >= 0 && lineAt(bodyLines, prev).trim() === '') prev--
+    while (prev >= start && lineAt(bodyLines, prev).trim() === '') prev--
 
     const prevMarker = LIST_MARKER.test(lineAt(bodyLines, prev).trimStart())
     const nextMarker = LIST_MARKER.test(lineAt(bodyLines, next).trimStart())
@@ -2429,53 +2451,100 @@ function readListItem(
 ) {
   const group = getListItem(regex, lineAt(lines, start))
   if (!group) return null
-  const { indent, marker } = group
 
-  const contentIndent = getIndent(indent) + marker.length + 1
+  const contentIndent = group.contentIndent
   const bodyLines = [group.text]
   const cursor = new BlockScanner(lines, start + 1)
+  let sawBlank = false
+  let hasContent = group.text.trim() !== ''
 
   while (!cursor.eof()) {
     const line = cursor.peek() ?? ''
 
     if (line.trim() === '') {
       const next = cursor.nextNonBlank(cursor.pos + 1)
-      const nextLine = next >= 0 ? lineAt(lines, next) : ''
-      const nextGroup = next >= 0 ? getListItem(regex, nextLine) : null
+      const nextLine = lineAt(lines, next)
+      const nextGroup = getListItem(regex, nextLine)
+      const nextIndent = getIndent(nextGroup?.indent ?? '')
 
       if (
         nextGroup &&
-        isSameListIndent(getIndent(nextGroup.indent), listIndent) &&
-        getIndent(nextGroup.indent) < contentIndent
+        isSameListIndent(nextIndent, listIndent) &&
+        nextIndent < contentIndent
       ) {
         break
       }
 
-      if (
-        next >= 0 &&
-        INDENT.test(nextLine) &&
-        getIndent(nextLine) < contentIndent
-      ) {
-        break
-      }
+      if (INDENT.test(nextLine) && getIndent(nextLine) < contentIndent) break
 
       bodyLines.push('')
+      sawBlank = true
       cursor.advance()
       continue
     }
 
     const nextGroup = getListItem(regex, line)
+    const nextIndent = getIndent(nextGroup?.indent ?? '')
+
     if (
       nextGroup &&
-      isSameListIndent(getIndent(nextGroup.indent), listIndent) &&
-      getIndent(nextGroup.indent) < contentIndent
+      isSameListIndent(nextIndent, listIndent) &&
+      nextIndent < contentIndent
     ) {
       break
     }
 
-    if (getIndent(line) < contentIndent && !nextGroup) break
+    const indent = getIndent(line)
 
-    bodyLines.push(normalizeListContinuation(line, contentIndent, listIndent))
+    if (indent >= contentIndent) {
+      const normalized = stripListIndent(line, contentIndent)
+
+      // After a blank line, a still-empty list item should stay empty unless
+      // the next block is clearly nested under the item
+      if (
+        sawBlank &&
+        !hasContent &&
+        normalized.trim() !== '' &&
+        !STARTS_NESTED_BLOCK.test(normalized) &&
+        !INDENT.test(normalized)
+      ) {
+        break
+      }
+
+      bodyLines.push(normalized)
+      hasContent ||= normalized.trim() !== ''
+      sawBlank = false
+      cursor.advance()
+      continue
+    }
+
+    const canLazyContinueParagraph =
+      !sawBlank &&
+      line.trim() !== '' &&
+      !PARAGRAPH_BREAKS.test(line) &&
+      !SETEXT_OPEN.test(line) &&
+      !(
+        LIST_MARKER.test(line.trimStart()) &&
+        isSameListIndent(indent, listIndent)
+      )
+
+    if (!canLazyContinueParagraph) break
+
+    // Underindented lines can only stay in the item as lazy paragraph
+    // continuation. If they start another block at the current list indent,
+    // they close this item instead of becoming a nested block
+    const lazyText = line.trimStart()
+
+    // Keep marker-looking lazy continuation text attached to the current
+    // paragraph so a line like `    - e` inside `- d` does not get reparsed as
+    // a nested list item when the item's body is tokenized later on
+    if (LIST_MARKER.test(lazyText) && bodyLines.length > 0) {
+      bodyLines[bodyLines.length - 1] += `\n${lazyText}`
+    } else {
+      bodyLines.push(lazyText)
+    }
+    hasContent ||= line.trim() !== ''
+    sawBlank = false
     cursor.advance()
   }
 
@@ -2505,15 +2574,10 @@ function parseList(
 
     if (line.trim() === '') {
       const next = cursor.nextNonBlank(cursor.pos + 1)
-      const nextGroup =
-        next >= 0 ? getListItem(regex, lineAt(lines, next)) : null
+      const nextGroup = getListItem(regex, lineAt(lines, next))
+      const nextIndent = getIndent(nextGroup?.indent ?? '')
 
-      if (
-        !nextGroup ||
-        !isSameListIndent(getIndent(nextGroup.indent), listIndent)
-      ) {
-        break
-      }
+      if (!nextGroup || !isSameListIndent(nextIndent, listIndent)) break
 
       root.tight = false
       cursor.pos = next
@@ -2635,7 +2699,7 @@ function renderListItem(
           return i === 0 ? `\n${html}` : html
         }
 
-        const text = render(child.children, opts).trim()
+        const text = render(child.children, opts).trimEnd()
         return i < item.children.length - 1 ? `${text}\n` : text
       }
 
@@ -2704,7 +2768,7 @@ function renderToken(token: Token, opts: Opts): string {
     }
     case 'list':
       const tag = token.ordered ? 'ol' : 'ul'
-      const start = token.start ? ` start="${token.start}"` : ''
+      const start = token.start !== undefined ? ` start="${token.start}"` : ''
       return `<${tag + start}>\n${token.items
         .map(item => renderListItem(item, opts, token.tight))
         .join('')}</${tag}>\n`
