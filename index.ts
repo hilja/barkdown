@@ -1520,7 +1520,7 @@ function readLinkDestination(
   const text = scanner.text
   const start = scanner.pos
 
-  // --- Case 1: <...> form ---
+  // Case 1: <...> form
   if (scanner.peek() === '<') {
     scanner.advance() // skip '<'
 
@@ -1545,7 +1545,7 @@ function readLinkDestination(
     return
   }
 
-  // --- Case 2: bare destination ---
+  // Case 2: bare destination
   let depth = 0
 
   while (!scanner.eof()) {
@@ -1576,7 +1576,7 @@ function readLinkTitle(
   const open = scanner.peek()
 
   if (open !== '"' && open !== "'" && open !== '(') return
-  scanner.advance() // consume opener
+  scanner.advance()
 
   const close = open === '(' ? ')' : open
 
@@ -1585,14 +1585,14 @@ function readLinkTitle(
     if (escaped) continue
 
     const char = scanner.peek()
-    // blank line = abort
+    // Blank line = abort
     if (char === '\n' && text[scanner.pos + 1] === '\n') return
 
     if (char === close) {
       const end = scanner.pos + 1
       const title = text.slice(start + 1, scanner.pos)
 
-      scanner.advance() // consume closer
+      scanner.advance()
 
       return { title, end }
     }
