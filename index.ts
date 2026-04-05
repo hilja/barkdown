@@ -226,7 +226,7 @@ const ATX = /^ {0,3}(?<level>#{1,6})(?:\s+(?<text>.*))?$/
 const SETEXT = /^ {0,3}(?<text>.+)\n {0,3}(?<underline>=|-)+ *$/
 const HR =
   /^ {0,3}(?<marker>-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$/
-const BLOCKQUOTE = /^>(?<text>.*)$/
+const BLOCKQUOTE = /^ {0,3}>(?<text>.*)$/
 const FENCE = /^(?<fence>`{3,}|~{3,})(?:[ \t]+(?<lang>[^`]*?))?[ \t]*$/
 const INDENT = /^(?<indent> {4}| {0,3}\t)/
 const HTML_COMMENT = /^<!--(?:-?[^>])*-->$/
@@ -351,7 +351,14 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
       return createMatch(full, { code, lang })
     }
 
-    return null
+    // An unclosed fence consumes to the end of the container/input. When the
+    // original markdown ends with a trailing newline, `split('\n')` leaves a
+    // final empty line entry that should not become code content
+    const codeLines =
+      lines.at(-1) === '' ? lines.slice(start + 1, -1) : lines.slice(start + 1)
+    const code = codeLines.length > 0 ? `${codeLines.join('\n')}\n` : ''
+    const full = lines.slice(start).join('\n')
+    return createMatch(full, { code, lang })
   },
   handler(group, _ctx, match) {
     return {
@@ -439,7 +446,6 @@ function isLazyBlockquoteContinuation(line: string) {
     !FENCE.test(line) &&
     !HR.test(line) &&
     !HTML_COMMENT.test(line) &&
-    !INDENT.test(line) &&
     !PARAGRAPH_LIST_MARKER.test(line)
   )
 }
@@ -462,9 +468,24 @@ function collectQuotedLines(
       continue
     }
 
+    const prev = quotedLines.at(-1)?.replaceAll(LAZY_CONTINUATION, '') ?? ''
+    // Lazy continuation can follow paragraph text inside a block quote, but it
+    // must not attach to lines that already start another block construct.
+    // Nested block quotes are the exception here: a line like `> > > foo`
+    // becomes `>> foo` after stripping one quote marker, and the following lazy
+    // line should still continue that innermost quoted paragraph
+    const prevStartsNestedBlockquote = BLOCKQUOTE.test(prev)
+    const prevStartsOtherBlock =
+      !prevStartsNestedBlockquote &&
+      (PARAGRAPH_BREAKS.test(prev) ||
+        INDENT.test(prev) ||
+        SETEXT_OPEN.test(prev))
+
     if (
       allowLazy &&
       quotedLines.length > 0 &&
+      prev.trim() !== '' &&
+      !prevStartsOtherBlock &&
       isLazyBlockquoteContinuation(line)
     ) {
       quotedLines.push(`${LAZY_CONTINUATION}${line}`)
@@ -1061,6 +1082,11 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
   const cursor = new BlockScanner(lines)
 
   while (!cursor.eof()) {
+    if ((cursor.peek() ?? '').trim() === '') {
+      cursor.advance()
+      continue
+    }
+
     const ref = readReferenceDefinition(lines, cursor.pos)
     if (ref) {
       cursor.advanceBy(ref.linesConsumed)
@@ -1085,6 +1111,8 @@ function tokenizeBlockquote(lines: string[], refs: Refs, opts: Opts): Token[] {
 
     const inlineLines: string[] = []
     while (!cursor.eof()) {
+      if ((cursor.peek() ?? '').trim() === '') break
+
       const ref = readReferenceDefinition(lines, cursor.pos)
       if (ref) {
         cursor.advanceBy(ref.linesConsumed)
@@ -1297,6 +1325,7 @@ type MdUrl = { href: string; title?: string }
 const CHAR_REG_BASE = /&(?:#(?:x|X)[0-9A-Fa-f]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);/
 const CHAR_REG = new RegExp(CHAR_REG_BASE, 'g')
 const CHAR_REG_START = new RegExp(`^${CHAR_REG_BASE.source}`)
+// TODO: proper decoder, this is insufficient and verbose
 const CHAR_MAP: Record<string, string> = {
   AElig: 'Æ',
   ClockwiseContourIntegral: '∲',
