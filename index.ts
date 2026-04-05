@@ -8,9 +8,9 @@ type BlockquoteToken = { type: 'blockquote'; children: Token[] }
 type BreakToken = { type: 'break' }
 type CodeBlockToken = {
   type: 'code_block'
+  indent: boolean
   lang?: string
   value: string
-  indent: boolean
 }
 type CodeToken = { type: 'code'; code: string }
 type EmToken = { type: 'em'; children: Token[] }
@@ -21,17 +21,17 @@ type HtmlToken = { type: 'html'; value: string }
 type ImgToken = { type: 'img'; alt: string; src: string; title?: string }
 type LinkToken = {
   type: 'link'
+  children: Token[]
   href: string
   title?: string
-  children: Token[]
 }
 type ListItemToken = { type: 'list_item'; children: Token[] }
 type ListToken = {
   type: 'list'
+  items: ListItemToken[]
   ordered: boolean
   start?: number
   tight?: boolean
-  items: ListItemToken[]
 }
 type ParagraphToken = { type: 'paragraph'; children: Token[] }
 type StrongToken = { type: 'strong'; children: Token[] }
@@ -267,9 +267,9 @@ function parseFenceLine(line: string) {
   const {
     backtickFence,
     backtickInfo = '',
+    indent = '',
     tildeFence,
     tildeInfo = '',
-    indent = '',
   } = groups
 
   const fence = backtickFence ?? tildeFence
@@ -536,9 +536,9 @@ const codeBlockRule: BlockRule<'codeBlock'> = {
     return {
       token: {
         type: 'code_block',
+        indent: false,
         lang: info === '' ? undefined : info.split(/[ \t]+/, 1)[0],
         value: group.code,
-        indent: false,
       },
       linesConsumed: match[0].split('\n').length,
     }
@@ -582,8 +582,8 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
     return {
       token: {
         type: 'code_block',
-        value: group.code,
         indent: true,
+        value: group.code,
       },
       linesConsumed: group.linesConsumed,
     }
@@ -692,8 +692,8 @@ const atxRule: BlockRule<'atx'> = {
     return {
       token: {
         type: 'heading',
-        level: group.level.length,
         children: tokenizeInline(text, ctx.refs),
+        level: group.level.length,
       },
       linesConsumed: 1,
     }
@@ -710,9 +710,9 @@ const setexRule: BlockRule<'setext'> = {
     return {
       token: {
         type: 'heading',
+        children: tokenizeInline(group.text, ctx.refs),
         // Setext headings only have two levels
         level: group.underline[0] === '=' ? 1 : 2,
-        children: tokenizeInline(group.text, ctx.refs),
       },
       linesConsumed: 2,
     }
@@ -1301,7 +1301,15 @@ function normalizeRefId(id: string): string {
     .replace(/\s+/gu, ' ')
     .trim()
     .toLowerCase()
-    .replaceAll('ß', 'ss')
+    .replaceAll('ß', 'ss') // TODO: just for tests, should do it properly
+}
+
+function esc(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
 }
 
 /**
@@ -1311,14 +1319,6 @@ function getGroups<K extends keyof GroupMap>(
   match: RegExpExecArray | null
 ): GroupMap[K] | null {
   return (match?.groups as GroupMap[K] | undefined) ?? null
-}
-
-function esc(str: string): string {
-  return str
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }
 
 function makeBlockCtx(
