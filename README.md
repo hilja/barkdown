@@ -7,7 +7,7 @@ but it's still relatively small, but def not 1kb like SnarkDown.
 
 ## Goals
 
-- **Small Markdown parser with no deps:** 9.27kB minified and gzipped
+- **Small Markdown parser with no deps:** 9.12kB minified and gzipped
 - **Full [CommonMark spec](https://spec.commonmark.org/) coverage**
 - **Trusted Markdown in, trusted HTML out:** always sanitize your inputs (good
   light-weight sanitizer: [unsane](https://github.com/mpopv/unsane))
