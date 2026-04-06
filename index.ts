@@ -195,19 +195,15 @@ const CHAR_MAP: Record<string, string> = {
 export class Scanner {
   public readonly text: string
   public pos: number
-
   constructor(text: string, start = 0) {
     this.text = text
     this.pos = start
   }
-
-  // Core navigation
   eof(): boolean {
     return this.pos >= this.text.length
   }
   peek(offset = 0): string | undefined {
-    const i = this.pos + offset
-    return i >= 0 && i < this.text.length ? this.text.charAt(i) : undefined
+    return this.text[this.pos + offset]
   }
   advance(): string | undefined {
     if (this.pos >= this.text.length) return undefined
@@ -216,30 +212,14 @@ export class Scanner {
   advanceBy(n: number): void {
     this.pos = Math.min(this.pos + n, this.text.length)
   }
-
-  // Conditional consumption
   eat(char: string): boolean {
-    if (this.peek() === char) {
-      this.pos++
-      return true
-    }
-    return false
+    return this.text[this.pos] === char ? (++this.pos, true) : false
   }
-  eatWhile(fn: (char: string) => boolean): number {
-    const start = this.pos
-    while (!this.eof()) {
-      const ch = this.text.charAt(this.pos)
-      if (!fn(ch)) break
-      this.pos++
-    }
-
-    return this.pos - start
+  eatWhile(fn: (char: string) => boolean): void {
+    while (this.pos < this.text.length && fn(this.text[this.pos]!)) this.pos++
   }
-
-  // Lookahead helpers
   match(str: string): boolean {
-    if (this.pos + str.length > this.text.length) return false
-    return this.text.slice(this.pos, this.pos + str.length) === str
+    return this.text.startsWith(str, this.pos)
   }
   skipWhitespace(allowSingleLineEnding = false): number | undefined {
     let sawLineEnding = false
@@ -267,26 +247,19 @@ export class Scanner {
   }
   readUntil(fn: (char: string) => boolean, includeMatch = false): string {
     const start = this.pos
-    while (!this.eof()) {
-      if (this.peek() === undefined) break
-      if (fn(this.peek()!)) {
-        if (includeMatch) this.advance()
-        break
-      }
-      this.advance()
-    }
+    // Advance while we haven't reached the end AND the function returns false
+    while (this.pos < this.text.length && !fn(this.text[this.pos]!)) this.pos++
+    // If we stopped because of a match and includeMatch is true, consume the
+    // matched char
+    if (includeMatch && this.pos < this.text.length) this.pos++
     return this.slice(start)
   }
-
-  // State management
   mark(): number {
     return this.pos
   }
   reset(pos: number): void {
     this.pos = pos
   }
-
-  // Extraction helpers
   slice(start: number, end = this.pos): string {
     return this.text.slice(start, end)
   }
@@ -303,18 +276,17 @@ class BlockScanner {
     return this.pos >= this.lines.length
   }
   peek(offset = 0) {
-    const i = this.pos + offset
-    return i >= 0 && i < this.lines.length ? lineAt(this.lines, i) : undefined
+    return this.lines[this.pos + offset]
   }
   advance() {
-    return this.eof() ? undefined : lineAt(this.lines, this.pos++)
+    return this.lines[this.pos++]
   }
   advanceBy(count: number) {
     this.pos = Math.min(this.pos + count, this.lines.length)
   }
   nextNonBlank(start = this.pos) {
     for (let i = start; i < this.lines.length; i++) {
-      if (lineAt(this.lines, i).trim() !== '') return i
+      if ((this.lines[i] ?? '').trim() !== '') return i
     }
     return -1
   }
@@ -399,7 +371,7 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
     const code = `${codeLines.join('\n')}\n`
     return createMatch(code, { code, linesConsumed })
   },
-  handler(group, _ctx, _match) {
+  handler(group) {
     return {
       token: {
         type: 'code_block',
@@ -673,7 +645,7 @@ function getIndent(line: string) {
 }
 
 function isInlineWhitespace(char?: string) {
-  return !!char && [' ', '\t'].includes(char)
+  return !!char && (char === ' ' || char === '\t')
 }
 
 function isWhitespaceChar(char?: string) {
@@ -685,11 +657,11 @@ function isPunctuationChar(char?: string) {
 }
 
 function isQuoteDelimiter(char?: string): char is '"' | "'" {
-  return !!char && ['"', "'"].includes(char)
+  return !!char && (char === '"' || char === "'")
 }
 
 function isLinkTitleOpener(char?: string) {
-  return !!char && ['"', "'", '('].includes(char)
+  return !!char && (char === '"' || char === "'" || char === '(')
 }
 
 function normalizeQuotedLine(rawText: string) {
@@ -2925,10 +2897,7 @@ function readAutolink(
 
   scanner.advanceBy(match[0].length)
 
-  return {
-    end: scanner.pos,
-    token: createAutoLinkToken(href),
-  }
+  return { end: scanner.pos, token: createAutoLinkToken(href) }
 }
 
 function esc(str: string): string {
