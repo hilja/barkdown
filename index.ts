@@ -206,8 +206,9 @@ export class Scanner {
     return this.text[this.pos + offset]
   }
   advance(): string | undefined {
-    if (this.pos >= this.text.length) return undefined
-    return this.text.charAt(this.pos++)
+    return this.pos >= this.text.length
+      ? undefined
+      : this.text.charAt(this.pos++)
   }
   advanceBy(n: number): void {
     this.pos = Math.min(this.pos + n, this.text.length)
@@ -348,6 +349,7 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
 
     for (let i = start; i < lines.length; i++) {
       const line = lines[i] ?? ''
+      const match = this.regex.exec(line)
 
       if (line.trim() === '' && open && !match) {
         codeLines.push('')
@@ -685,7 +687,6 @@ function collectQuotedLines(
 
   while (i < lines.length) {
     const line = lines[i] ?? ''
-    const group = getGroups<'blockquote'>(BLOCKQUOTE.exec(line))
 
     const groups = BLOCKQUOTE.exec(line)?.groups
     if (groups?.text !== undefined) {
