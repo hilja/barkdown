@@ -24,7 +24,6 @@
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260316.1",
     "commonmark-test-suite": "0.1.0",
-    "eslint-plugin-react-x": "3.0.0",
     "oxfmt": "0.42.0",
     "oxlint": "1.57.0",
     "oxlint-tsgolint": "0.18.1",
