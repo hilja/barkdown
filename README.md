@@ -1,13 +1,13 @@
 # Barkdown
 
 A small but capable Markdown parser. Spiritual successor to
-[Snarkdown](https://github.com/developit/snarkdown)... at least that was my goal
+[Snarkdown](https://github.com/developit/snarkdown). At least that was my goal
 in the beginning. Scope-creep is real and now it's fully CommonMark compliant,
 but it's still relatively small, but def not 1kb like SnarkDown.
 
 ## Goals
 
-- **Small Markdown parser with no deps:** 9.12kB minified and gzipped
+- **Small Markdown parser with no deps:** 9.12 kB minified and gzipped
 - **Full [CommonMark spec](https://spec.commonmark.org/) coverage**
 - **Trusted Markdown in, trusted HTML out:** always sanitize your inputs (good
   light-weight sanitizer: [unsane](https://github.com/mpopv/unsane))
@@ -40,6 +40,7 @@ const html = barkdown('Foo [bar](/bar)', {
   - [ ] Strike through
   - [ ] Definition lists
 - [ ] Try to make it smaller
+- [ ] Add an option to provide a proper html entity encoder
 
 If you find any quirks or want some features please open an issue or drop a pr.
 
