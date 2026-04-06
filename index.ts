@@ -349,14 +349,13 @@ const indentedCodeRule: BlockRule<'indentedCode'> = {
     for (let i = start; i < lines.length; i++) {
       const line = lines[i] ?? ''
 
-      if (line.trim() === '' && open && !this.regex.exec(line)) {
+      if (line.trim() === '' && open && !match) {
         codeLines.push('')
         linesConsumed++
         continue
       }
 
-      const groups = getGroups<'indentedCode'>(this.regex.exec(line))
-      if (!groups?.indent) break
+      if (!match?.groups?.indent) break
 
       open = true
       codeLines.push(consumeColumns(line, 4))
@@ -688,8 +687,9 @@ function collectQuotedLines(
     const line = lines[i] ?? ''
     const group = getGroups<'blockquote'>(BLOCKQUOTE.exec(line))
 
-    if (group) {
-      quotedLines.push(normalizeQuotedLine(group.text))
+    const groups = BLOCKQUOTE.exec(line)?.groups
+    if (groups?.text !== undefined) {
+      quotedLines.push(normalizeQuotedLine(groups.text))
       i++
       continue
     }
@@ -2906,15 +2906,6 @@ function esc(str: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
-}
-
-/**
- * Extracts the groups from a regex match, typed according to the GroupMap.
- */
-function getGroups<K extends keyof GroupMap>(
-  match: RegExpExecArray | null
-): GroupMap[K] | null {
-  return (match?.groups as GroupMap[K] | undefined) ?? null
 }
 
 function createMatch<K extends keyof GroupMap>(
