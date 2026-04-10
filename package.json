@@ -1,5 +1,5 @@
 {
-  "name": "barkdown",
+  "name": "@hil/barkdown",
   "version": "0.1.0",
   "description": "A small markdown parser",
   "keywords": [

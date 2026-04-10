@@ -25,7 +25,7 @@ but it's still relatively small, but def not 1kb like SnarkDown.
 Not in npm yet, but soon.
 
 ```js
-import { barkdown } from 'barkdown'
+import { barkdown } from '@hil/barkdown'
 
 const html = barkdown('Foo [bar](/bar)', {
   targetBlank: true, // Default false, open links to target _blank
