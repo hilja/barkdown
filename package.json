@@ -18,6 +18,7 @@
     "build": "tsdown",
     "format": "oxfmt",
     "lint": "oxlint --type-check",
+    "pub": "(npm whoami || npm login) && pnpm publish --access=public --tag=latest",
     "test:common": "vitest --reporter=scripts/clean.ts common.test.ts",
     "test:unit": "vitest index.ts"
   },
