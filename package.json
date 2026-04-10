@@ -30,18 +30,5 @@
     "oxlint-tsgolint": "0.18.1",
     "tsdown": "0.21.7",
     "vitest": "4.1.2"
-  },
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "10.33.0",
-      "onFail": "error"
-    },
-    "runtime": {
-      "name": "node",
-      "version": "24.14.0",
-      "onFail": "error"
-    }
-  },
-  "packageManager": "pnpm@10.33.0"
+  }
 }
