@@ -5,5 +5,5 @@ export default defineConfig({
   outDir: './dist',
   platform: 'browser',
   dts: true,
-  define: { 'import.meta.vitest': 'undefined' },
+  minify: true,
 })

@@ -15,12 +15,16 @@
   "sideEffects": false,
   "main": "dist/index.js",
   "scripts": {
+    "bench": "pnpm build && node scripts/bench.mjs",
+    "bench:stress": "pnpm build && node scripts/bench.mjs --stress",
     "build": "tsdown",
     "format": "oxfmt",
     "lint": "oxlint --type-check",
     "pub": "(npm whoami || npm login) && pnpm publish --access=public --tag=latest",
+    "test": "vitest run",
     "test:common": "vitest --reporter=scripts/clean.ts common.test.ts",
-    "test:unit": "vitest index.ts"
+    "test:unit": "vitest parser.test.ts",
+    "typecheck": "tsgo --noEmit"
   },
   "devDependencies": {
     "@typescript/native-preview": "7.0.0-dev.20260316.1",
