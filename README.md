@@ -36,8 +36,8 @@ For the complete HTML5 entity set, provide a decoder such as
 [`entities`](https://github.com/fb55/entities):
 
 ```ts
-import { decodeHTMLStrict } from 'entities'
 import { barkdown } from '@hil/barkdown'
+import { decodeHTMLStrict } from 'entities'
 
 barkdown('&euro; [price](/&euro;)', { decodeEntity: decodeHTMLStrict })
 ```

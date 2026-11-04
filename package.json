@@ -24,15 +24,15 @@
     "test": "vitest run",
     "test:common": "vitest --reporter=scripts/clean.ts common.test.ts",
     "test:unit": "vitest parser.test.ts",
-    "typecheck": "tsgo --noEmit"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@typescript/native-preview": "7.0.0-dev.20260316.1",
     "commonmark-test-suite": "0.1.0",
-    "oxfmt": "0.42.0",
-    "oxlint": "1.57.0",
-    "oxlint-tsgolint": "0.18.1",
-    "tsdown": "0.21.7",
-    "vitest": "4.1.2"
+    "oxfmt": "0.76.0",
+    "oxlint": "1.91.0",
+    "oxlint-tsgolint": "7.0.2005",
+    "tsdown": "0.23.5",
+    "typescript": "7.1.0-beta",
+    "vitest": "5.1.0"
   }
 }
