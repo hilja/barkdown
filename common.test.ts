@@ -3,39 +3,8 @@ import { test, expect } from 'vitest'
 
 import { barkdown } from './index.js'
 
-// All test sections, comment out to target tests
-const activeSections = [
-  'Tabs',
-  'Backslash escapes',
-  'Entity and numeric character references',
-  'Precedence',
-  'Thematic breaks',
-  'ATX headings',
-  'Setext headings',
-  'Indented code blocks',
-  'Fenced code blocks',
-  'HTML blocks',
-  'Link reference definitions',
-  'Paragraphs',
-  'Blank lines',
-  'Block quotes',
-  'List items',
-  'Lists',
-  'Inlines',
-  'Code spans',
-  'Emphasis and strong emphasis',
-  'Links',
-  'Images',
-  'Autolinks',
-  'Raw HTML',
-  'Hard line breaks',
-  'Soft line breaks',
-  'Textual content',
-]
-
-const commonMark = commonmarkTestSuite.latest.testCases.filter(testCase =>
-  activeSections.includes(testCase.section)
-)
+// Pin the spec version so dependency upgrades cannot silently change coverage.
+const commonMark = commonmarkTestSuite['0.31.2'].testCases
 
 test.for(commonMark)(
   '$section $example: $markdown',

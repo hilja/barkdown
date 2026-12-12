@@ -27,6 +27,6 @@
     "outDir": "dist",
     "target": "ES2024",
 
-    "types": ["vite/client", "vitest/importMeta"]
+    "types": ["vitest/importMeta"]
   }
 }
