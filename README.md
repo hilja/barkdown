@@ -100,8 +100,13 @@ longer used by the parser.
 
 ## Development
 
+Use Node.js 26 and pnpm 11.1.1. Run `pnpm install --frozen-lockfile` to install
+dependencies. CI runs `pnpm check` and `pnpm pack` on pull requests, pushes to
+`main`, and version tags.
+
 ```sh
-pnpm test             # CommonMark examples and public-API regression tests
+pnpm check           # Formatting, types, lint, tests, and build
+pnpm test            # CommonMark examples and public-API regression tests
 pnpm test:common     # Watch CommonMark examples with the custom reporter
 pnpm test:unit       # Watch public-API regression tests
 pnpm typecheck
@@ -163,6 +168,27 @@ unterminated HTML. A local run of the revised parser, in milliseconds:
 | Unterminated HTML                         |             0.353 | 1.455 |  6.362 |
 
 Use `pnpm bench:stress -- /path/to/before.mjs` to compare saved bundles.
+
+## GitHub releases
+
+Start from a clean `main` synced with `origin/main`. Choose one version bump.
+The command pushes directly to `main` and starts publication.
+
+```sh
+pnpm release patch   # 0.1.0 → 0.1.1
+pnpm release minor   # 0.1.0 → 0.2.0
+pnpm release major   # 0.1.0 → 1.0.0
+```
+
+The script checks for an existing tag, runs `pnpm check`, bumps `package.json`,
+and pushes the version commit and annotated tag together. On a new `vX.Y.Z` tag,
+GitHub Actions verifies the package version and reruns CI. Once the checks pass,
+it publishes a GitHub release with generated notes and the installable `.tgz`
+from `pnpm pack`. Only the release job has write access.
+
+If publication fails after the push, inspect the tag run in Actions and retry
+the failed job for transient errors. Running the release script again would bump
+the version again. Publishing to npm remains a separate `pnpm pub` step.
 
 ## Possible extensions
 

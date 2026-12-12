@@ -18,9 +18,11 @@
     "bench": "pnpm build && node scripts/bench.mjs",
     "bench:stress": "pnpm build && node scripts/bench.mjs --stress",
     "build": "tsdown",
+    "check": "oxfmt --check && pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "format": "oxfmt",
     "lint": "oxlint --type-check",
     "pub": "(npm whoami || npm login) && pnpm publish --access=public --tag=latest",
+    "release": "node scripts/release.mjs",
     "test": "vitest run",
     "test:common": "vitest --reporter=scripts/clean.ts common.test.ts",
     "test:unit": "vitest parser.test.ts",
@@ -34,5 +36,6 @@
     "tsdown": "0.23.5",
     "typescript": "7.1.0-beta",
     "vitest": "5.1.0"
-  }
+  },
+  "packageManager": "pnpm@11.1.1"
 }
