@@ -11,6 +11,9 @@ importers:
       commonmark-test-suite:
         specifier: 0.1.0
         version: 0.1.0
+      gfm-test-suite:
+        specifier: 0.0.2
+        version: 0.0.2
       oxfmt:
         specifier: 0.76.0
         version: 0.76.0
@@ -783,6 +786,9 @@ packages:
     resolution: {integrity: sha512-X6fBC0pmImC70gvX2zm56go9hx0MyoGVdG0tUCkg/D+Xnh5TJsOZ7iDbOdI3PvmtrDxnu1YdDufpK2QJX1Meqw==}
     engines: {node: '>=20.20.0'}
 
+  gfm-test-suite@0.0.2:
+    resolution: {integrity: sha512-qIG0E9IZtwrhBCQuRDV458xBCKz3KfTrApPcd2vzXr5VJn8CPWCufzE3AVTFa4cdMPLkie4K9Y8+23kuiOYcwg==}
+
   hookable@6.1.2:
     resolution: {integrity: sha512-+abwxtiEA52GCVIsQqut3S/uKTbUwYIp4Pe/vv+6py5XiXBCqMZHg6pA6Y5qhgLSEys0/cYuPbO0z1QFj5ZCmg==}
 
@@ -1544,6 +1550,8 @@ snapshots:
   get-tsconfig@5.0.0-beta.6:
     dependencies:
       resolve-pkg-maps: 1.0.0
+
+  gfm-test-suite@0.0.2: {}
 
   hookable@6.1.2: {}
 

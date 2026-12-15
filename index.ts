@@ -1,3 +1,7 @@
+// Replaced at build time. A standalone copy defaults to CommonMark.
+declare const __BARKDOWN_GFM__: boolean
+const GFM = typeof __BARKDOWN_GFM__ !== 'undefined' && __BARKDOWN_GFM__
+
 /** Options for rendering trusted Markdown as HTML. */
 export type Opts = {
   targetBlank?: boolean
@@ -235,7 +239,10 @@ type Bracket = {
   previousLink?: Bracket
   nested: boolean
 }
-const SPECIAL = /[\\`&<[\]!*_\n]/g
+const SPECIAL = GFM ? /[\\`&<[\]!*_~\n]/g : /[\\`&<[\]!*_\n]/g
+// Look for email local parts only at word boundaries to avoid repeated scans.
+const SPECIAL_WITH_LINKS =
+  /[\\`&<[\]!*_~\n]|https?:\/\/|www\.|mailto:|xmpp:|(?<![\w.+-])[\w.+-]+@/gi
 // CommonMark URI autolinks exclude ASCII controls and spaces.
 const AUTO_LINK =
   // oxlint-disable-next-line no-control-regex
@@ -243,6 +250,16 @@ const AUTO_LINK =
 const HTML_PREFIX = /<!--|<\?|<!\[CDATA\[|<![A-Za-z]/y
 const INLINE_HTML =
   /<!--(?:>|->|[\s\S]*?-->)|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<![A-Za-z][^>]*>/y
+
+function rawHtml(value: string) {
+  return value.replace(
+    /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:\s|\/?>))/gi,
+    '&lt;'
+  )
+}
+
+const WEB = /(?:https?:\/\/|www\.)([\w-]+(?:\.[\w-]+)+)/iy
+const EMAIL = /(?<![\w.+-])(mailto:|xmpp:)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+/iy
 
 function uri(value: string): string {
   // Preserve existing percent escapes without decoding reserved characters.
@@ -279,6 +296,50 @@ function inline(text: string, refs: Refs, opts: Opts): string {
   let scannedTicks = false
   const failedHtml = new Set<string>()
 
+  // Keep the single-character search separate from the longer URL prefixes.
+  const hasLinks =
+    GFM && (text.includes('@') || /https?:\/\/|www\./i.test(text))
+  const special = hasLinks ? SPECIAL_WITH_LINKS : SPECIAL
+  let hostEnd = 0
+
+  function extendedLink(pos: number) {
+    const before = text[pos - 1] ?? ' '
+    const web = pos >= hostEnd && /[\s*_~(]/.test(before) && at(WEB, text, pos)
+    if (web) {
+      // A www. inside an invalid host would have the same invalid suffix.
+      hostEnd = WEB.lastIndex
+      const host = web[1]!.split('.')
+      if (host.at(-2)!.includes('_') || !/^[^_]+_*$/.test(host.at(-1)!)) return
+      let end = hostEnd,
+        balance = 0
+      while (end < text.length && !/[\s<]/.test(text[end]!)) {
+        if (text[end] === '(') balance++
+        if (text[end] === ')') balance--
+        end++
+      }
+      while (end > pos) {
+        const c = text[end - 1]!
+        if (c === ')' && balance < 0) balance++
+        else if (c === ';') {
+          let i = end - 1
+          while (i > pos && /[a-z0-9]/i.test(text[i - 1]!)) i--
+          if (i === end - 1 || text[i - 1] !== '&') break
+          end = i
+        } else if (!/[?!.,:*_~]/.test(c)) break
+        end--
+      }
+      if (web[1]!.endsWith('_') && end >= hostEnd) return
+      const label = text.slice(pos, end)
+      return { label, href: /^www/i.test(label) ? 'http://' + label : label }
+    }
+    const email = at(EMAIL, text, pos)
+    if (!email || /[-_]$/.test(email[0])) return
+    let label = email[0]
+    if (email[1]?.toLowerCase() === 'xmpp:')
+      label += at(/\/[a-z0-9@.]+/iy, text, pos + label.length)?.[0] ?? ''
+    return { label, href: email[1] ? label : 'mailto:' + label }
+  }
+
   function append(value: string, html?: string) {
     const piece: Piece = { text: value, before: '', after: '', html }
     tail.next = piece
@@ -302,26 +363,31 @@ function inline(text: string, refs: Refs, opts: Opts): string {
   function emphasis(bottom: Delimiter) {
     let closer: Delimiter | undefined = bottom.next
     if (!closer) return
-    // Fixed-size lookup: two markers × two flanking states × three remainders.
+    // Two emphasis markers × two flanking states × three remainders,
+    // plus one slot per allowed strikethrough length.
     // oxlint-disable-next-line unicorn/no-new-array
-    const lower = new Array<number>(12).fill(bottom.index)
+    const lower = new Array<number>(GFM ? 14 : 12).fill(bottom.index)
     while (closer) {
       if (!closer.close) {
         closer = closer.next
         continue
       }
       const key =
-        (closer.char === '*' ? 0 : 6) +
-        (closer.open ? 3 : 0) +
-        (closer.original % 3)
+        GFM && closer.char === '~'
+          ? 11 + closer.length
+          : (closer.char === '*' ? 0 : 6) +
+            (closer.open ? 3 : 0) +
+            (closer.original % 3)
       let opener = closer.prev
       while (opener && opener.index > lower[key]!) {
         if (
           opener.open &&
           opener.char === closer.char &&
-          (!(opener.close || closer.open) ||
-            (opener.original + closer.original) % 3 !== 0 ||
-            (opener.original % 3 === 0 && closer.original % 3 === 0))
+          (GFM && closer.char === '~'
+            ? opener.length === closer.length
+            : !(opener.close || closer.open) ||
+              (opener.original + closer.original) % 3 !== 0 ||
+              (opener.original % 3 === 0 && closer.original % 3 === 0))
         )
           break
         opener = opener.prev
@@ -334,7 +400,8 @@ function inline(text: string, refs: Refs, opts: Opts): string {
         continue
       }
       const used = Math.min(opener.length, closer.length) >= 2 ? 2 : 1
-      const tag = used === 2 ? 'strong' : 'em'
+      const tag =
+        GFM && closer.char === '~' ? 'del' : used === 2 ? 'strong' : 'em'
       opener.length -= used
       closer.length -= used
       opener.piece.text = opener.char.repeat(opener.length)
@@ -447,7 +514,7 @@ function inline(text: string, refs: Refs, opts: Opts): string {
       }
       html ??= at(TAG, text, pos)
       if (html) {
-        append(html[0], html[0])
+        append(html[0], GFM ? rawHtml(html[0]) : html[0])
         pos += html[0].length
         continue
       }
@@ -481,8 +548,19 @@ function inline(text: string, refs: Refs, opts: Opts): string {
       } else append(text.slice(start, pos))
       continue
     }
-    if (char === '*' || char === '_') {
+    // Explicit links and images own their labels and closing brackets.
+    if (hasLinks && !bracket) {
+      const link = extendedLink(pos)
+      if (link) {
+        append(link.label, linkHtml(link, false, opts).join(esc(link.label)))
+        pos += link.label.length
+        continue
+      }
+    }
+    if (char === '*' || char === '_' || (GFM && char === '~')) {
       while (text[pos] === char) pos++
+      const piece = append(text.slice(start, pos))
+      if (GFM && char === '~' && pos - start > 2) continue
       const before = text.slice(Math.max(0, start - 2), start) || '\n'
       const after = text.slice(pos, pos + 2) || '\n'
       const bw = /[\p{Zs}\t\n\r\f]$/u.test(before),
@@ -491,14 +569,13 @@ function inline(text: string, refs: Refs, opts: Opts): string {
         ap = /^[\p{P}\p{S}]/u.test(after)
       const left = !aw && (!ap || bw || bp),
         right = !bw && (!bp || aw || ap)
-      const piece = append(text.slice(start, pos))
       const delimiter: Delimiter = {
         piece,
         char,
         length: pos - start,
         original: pos - start,
-        open: left && (char === '*' || !right || bp),
-        close: right && (char === '*' || !left || ap),
+        open: left && (char !== '_' || !right || bp),
+        close: right && (char !== '_' || !left || ap),
         index: serial++,
         prev: last,
       }
@@ -558,8 +635,7 @@ function inline(text: string, refs: Refs, opts: Opts): string {
         }
       }
     }
-    SPECIAL.lastIndex = pos + 1
-    const next = SPECIAL.exec(text)
+    const next = at(special, text, pos + 1)
     pos = next ? next.index : text.length
     append(text.slice(start, pos))
   }
@@ -580,6 +656,7 @@ type Block = {
     | 'code'
     | 'html'
     | 'hr'
+    | 'table'
   children: Block[]
   lines: string[]
   start: number
@@ -593,6 +670,8 @@ type Block = {
   indent?: number
   lang?: string
   htmlKind?: number
+  align?: string[]
+  firstInItem?: boolean
   close?: RegExp
 }
 
@@ -691,6 +770,14 @@ function htmlStart(text: string): number {
     : 0
 }
 
+// Split before inline parsing. Escaped pipes are literal even in code spans.
+function cells(line: string) {
+  const values = trim(line).split(/(?<!\\)\|/)
+  if (values[0] === '') values.shift()
+  if (values.at(-1) === '') values.pop()
+  return values.map(value => trim(value).replaceAll('\\|', '|'))
+}
+
 function blocks(source: string[], refs: Refs, opts: Opts): Block {
   const root: Block = {
     type: 'root',
@@ -776,7 +863,7 @@ function blocks(source: string[], refs: Refs, opts: Opts): Block {
         else if (!blank && indent >= node.padding!)
           cursor.consume(node.padding!)
         else break
-      } else if (node.type === 'paragraph') {
+      } else if (node.type === 'paragraph' || (GFM && node.type === 'table')) {
         if (blank) break
       } else if (node.type === 'code') {
         if (node.fence) {
@@ -867,6 +954,43 @@ function blocks(source: string[], refs: Refs, opts: Opts): Block {
           continue lines
         }
       }
+      if (
+        GFM &&
+        parent.type === 'paragraph' &&
+        indent < 4 &&
+        /^[-:| \t]+$/.test(rest) &&
+        /[|:]/.test(rest)
+      ) {
+        const markers = cells(rest)
+        const header = parent.lines.at(-1)!
+        if (
+          markers.length > 0 &&
+          markers.every(cell => /^:?-+:?$/.test(cell)) &&
+          cells(header).length === markers.length
+        ) {
+          // A table may interrupt a paragraph. Only its last line is the header.
+          let table = parent
+          if (parent.lines.length > 1) {
+            parent.lines.pop()
+            parent.end--
+            table = add('table', matched)
+            table.start--
+            table.lines.push(header)
+          }
+          table.type = 'table'
+          table.align = markers.map(cell =>
+            cell.startsWith(':')
+              ? cell.endsWith(':')
+                ? 'center'
+                : 'left'
+              : cell.endsWith(':')
+                ? 'right'
+                : ''
+          )
+          table.end = row
+          continue lines
+        }
+      }
       if (indent < 4 && cursor.thematicBreak(rest)) {
         add('hr', matched)
         finish()
@@ -921,6 +1045,11 @@ function blocks(source: string[], refs: Refs, opts: Opts): Block {
         old.end = row
         continue lines
       }
+      if (GFM && parent.type === 'table') {
+        parent.lines.push(rest)
+        parent.end = row
+        continue lines
+      }
       closeTo(matched)
       if (!blank) {
         const node =
@@ -961,7 +1090,7 @@ function render(root: Block, refs: Refs, opts: Opts): string {
       continue
     }
     const { block, tight, last } = frame
-    const value = block.lines.join('\n')
+    const value = GFM && block.type === 'table' ? '' : block.lines.join('\n')
     let children = block.children
     let compact = false
     switch (block.type) {
@@ -969,7 +1098,11 @@ function render(root: Block, refs: Refs, opts: Opts): string {
         break
       case 'paragraph':
         if (block.lines.length > 0) {
-          const content = inline(trim(value), refs, opts)
+          const task = GFM && block.firstInItem && /^\[([xX\s])\]\s/.exec(value)
+          const content = task
+            ? `<input${/x/i.test(task[1]!) ? ' checked=""' : ''} disabled="" type="checkbox"> ` +
+              inline(trim(value.slice(3)), refs, opts)
+            : inline(trim(value), refs, opts)
           output.push(
             tight ? content + (last ? '' : '\n') : `<p>${content}</p>\n`
           )
@@ -984,7 +1117,7 @@ function render(root: Block, refs: Refs, opts: Opts): string {
         output.push('<hr />\n')
         break
       case 'html':
-        output.push(value + '\n')
+        output.push((GFM ? rawHtml(value) : value) + '\n')
         break
       case 'code':
         output.push(
@@ -1006,6 +1139,8 @@ function render(root: Block, refs: Refs, opts: Opts): string {
         children = children.filter(
           child => child.type !== 'paragraph' || child.lines.length > 0
         )
+        if (GFM && children[0]?.type === 'paragraph')
+          children[0].firstInItem = true
         compact = !!tight
         output.push(
           '<li>' +
@@ -1019,6 +1154,28 @@ function render(root: Block, refs: Refs, opts: Opts): string {
       case 'blockquote':
         output.push('<blockquote>\n')
         work.push('</blockquote>\n')
+        break
+      case 'table':
+        if (GFM) {
+          output.push('<table>\n<thead>\n')
+          for (const [i, line] of block.lines.entries()) {
+            const tag = i === 0 ? 'th' : 'td'
+            if (i === 1) output.push('<tbody>\n')
+            output.push('<tr>\n')
+            const row = cells(line)
+            for (const [j, align] of block.align!.entries()) {
+              const attr = align ? ` align="${align}"` : ''
+              const cell = row[j]
+              output.push(
+                `<${tag}${attr}>${cell ? inline(cell, refs, opts) : ''}</${tag}>\n`
+              )
+            }
+            output.push('</tr>\n')
+            if (i === 0) output.push('</thead>\n')
+          }
+          if (block.lines.length > 1) output.push('</tbody>\n')
+          output.push('</table>\n')
+        }
     }
     for (let i = children.length - 1; i >= 0; i--)
       work.push({

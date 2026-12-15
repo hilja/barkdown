@@ -3,10 +3,17 @@
 A small Markdown-to-HTML parser with no runtime dependencies. The complete
 implementation lives in `index.ts`, so you can copy it into a project.
 
-**14.27 kB minified / 5.97 kB gzip**, including the small default entity map.
-Passes all 652 examples in CommonMark 0.31.2. Complete HTML5 named-entity
-coverage is available through the optional decoder described below; passing the
-example suite alone does not establish complete conformance.
+Choose a dialect by import path. Both builds have the same API and include the
+small default entity map.
+
+| Import              | Minified |    Gzip | Gzip budget |
+| ------------------- | -------: | ------: | ----------: |
+| `@hil/barkdown`     | 14,232 B | 5,969 B |     6,000 B |
+| `@hil/barkdown/gfm` | 16,743 B | 6,972 B |     8,000 B |
+
+The default build passes all 652 examples in CommonMark 0.31.2. Complete HTML5
+named-entity coverage is available through the optional decoder described below;
+passing the example suite alone does not establish complete conformance.
 
 ## Usage
 
@@ -21,8 +28,23 @@ const html = barkdown('Foo [bar](/bar)', {
 `targetBlank` adds `target="_blank" rel="noreferrer"` to links, including links
 inside lists and blockquotes and autolinks.
 
-Raw HTML and link schemes pass through. Sanitize the generated HTML before
-inserting content from untrusted Markdown into a page.
+### GitHub Flavored Markdown
+
+```ts
+import { barkdown } from '@hil/barkdown/gfm'
+
+const html = barkdown('- [x] Ship ~~Friday~~ Monday')
+```
+
+This keeps the CommonMark 0.31.2 baseline and adds the five extensions in the
+[GFM 0.29-gfm specification](https://github.github.com/gfm/). It supports
+tables, task lists with disabled checkboxes, strikethrough, extended autolinks
+and filtering of disallowed raw HTML tags. GitHub-specific features such as
+issue links and mentions are outside this scope.
+
+Both entry points accept raw HTML and arbitrary link schemes. The GFM tag filter
+covers only nine tag names. Sanitize the generated HTML before inserting content
+from untrusted Markdown into a page.
 
 ## Entity decoding
 
@@ -64,7 +86,10 @@ const html = barkdown(markdown, {
 
 The parser follows the block-then-inline structure described by the
 [CommonMark parsing strategy](https://spec.commonmark.org/0.31.2/#appendix-a-parsing-strategy).
-All implementation code remains in `index.ts`.
+All implementation code remains in `index.ts`. The build sets `__BARKDOWN_GFM__`
+to a constant so the minifier can remove GFM code from the default entry.
+Copying `index.ts` directly gives you CommonMark. To use GFM in a standalone
+copy, set `const GFM = true` in that file.
 
 - An explicit stack tracks open block containers. A line cursor tracks visual
   columns and partially consumed tabs without expanding literal tabs in content.
@@ -106,23 +131,28 @@ dependencies. CI runs `pnpm check` and `pnpm pack` on pull requests, pushes to
 
 ```sh
 pnpm check           # Formatting, types, lint, tests, and build
-pnpm test            # CommonMark examples and public-API regression tests
+pnpm test            # Build, then test both entry points and gzip budgets
 pnpm test:common     # Watch CommonMark examples with the custom reporter
 pnpm test:unit       # Watch public-API regression tests
 pnpm typecheck
 pnpm lint
-pnpm build           # Minified browser ESM and TypeScript declarations
+pnpm build           # Both minified browser ESM builds and declarations
 pnpm bench
 pnpm bench:stress    # Adversarial inputs at 1,000, 4,000, and 16,000 repetitions
 ```
 
-The spec suite is pinned to CommonMark 0.31.2. Regression tests additionally run
-all examples with CRLF and CR line endings and cover reference precedence,
-entity decoding, literal tabs, Unicode boundaries, HTML grammar, nested-link
-precedence, deep nesting, long whitespace runs, and failed inline scans.
-Autolinks invalidate enclosing Markdown links, following the specification's
-prohibition on nested links, including where other parsers emit nested anchors.
-Tests are outside the shipped implementation.
+The tests cover all 652 CommonMark 0.31.2 examples and all 677 examples in
+`gfm-test-suite` (0.29-gfm). All 28 extension examples use the published HTML.
+Ten base examples have explicit expectations for the GFM build. Five apply the
+tag filter, three link bare URLs or email addresses, and two follow CommonMark
+0.31.2's updated HTML comment rules.
+
+Regression tests additionally run all examples with CRLF and CR line endings and
+cover reference precedence, entity decoding, literal tabs, Unicode boundaries,
+HTML grammar, nested-link precedence, deep nesting, long whitespace runs, and
+failed inline scans. Angle-bracket autolinks invalidate enclosing Markdown
+links. GFM leaves bare addresses in link and image labels alone. Tests are
+outside the shipped implementation.
 
 To compare versions, save an earlier minified bundle with an `.mjs` extension:
 
@@ -189,9 +219,3 @@ from `pnpm pack`. Only the release job has write access.
 If publication fails after the push, inspect the tag run in Actions and retry
 the failed job for transient errors. Running the release script again would bump
 the version again. Publishing to npm remains a separate `pnpm pub` step.
-
-## Possible extensions
-
-Tables, task lists, strikethrough, and definition lists are outside CommonMark
-and are not included. Extensions would need to preserve the block and inline
-precedence rules rather than add another parsing pass over rendered HTML.
