@@ -199,23 +199,30 @@ unterminated HTML. A local run of the revised parser, in milliseconds:
 
 Use `pnpm bench:stress -- /path/to/before.mjs` to compare saved bundles.
 
-## GitHub releases
+## Releases
 
 Start from a clean `main` synced with `origin/main`. Choose one version bump.
-The command pushes directly to `main` and starts publication.
+The command pushes directly to `main` and publishes to npm.
 
 ```sh
-pnpm release patch   # 0.1.0 → 0.1.1
-pnpm release minor   # 0.1.0 → 0.2.0
-pnpm release major   # 0.1.0 → 1.0.0
+pnpm release patch   # 0.1.1 → 0.1.2
+pnpm release minor   # 0.1.1 → 0.2.0
+pnpm release major   # 0.1.1 → 1.0.0
 ```
 
 The script checks for an existing tag, runs `pnpm check`, bumps `package.json`,
-and pushes the version commit and annotated tag together. On a new `vX.Y.Z` tag,
-GitHub Actions verifies the package version and reruns CI. Once the checks pass,
-it publishes a GitHub release with generated notes and the installable `.tgz`
-from `pnpm pack`. Only the release job has write access.
+and pushes the version commit and annotated tag together. After a successful
+push, it runs `pnpm pub` locally to publish publicly on npm with the `latest`
+tag. Complete any npm authentication prompts in your terminal or browser.
 
-If publication fails after the push, inspect the tag run in Actions and retry
-the failed job for transient errors. Running the release script again would bump
-the version again. Publishing to npm remains a separate `pnpm pub` step.
+In parallel, GitHub Actions verifies the tag against the package version and
+reruns CI. Once the checks pass, it creates a GitHub release with generated
+notes and the installable `.tgz` from `pnpm pack`.
+
+If either step fails after the push, avoid running `pnpm release` again because
+it would bump the version again.
+
+- **npm** — Check whether the version is already on npm. If missing, run
+  `pnpm pub` from the same release commit.
+- **GitHub** — Inspect the tag run in Actions and retry the failed job for
+  transient errors.

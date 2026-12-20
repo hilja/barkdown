@@ -44,4 +44,12 @@ console.log(`Preparing ${tag}…`)
 run('pnpm', 'check')
 run('pnpm', 'version', version, '--message', 'Release %s')
 run('git', 'push', '--atomic', 'origin', `HEAD:${main}`, tagRef)
-console.log(`Pushed ${tag}. Follow the release in GitHub Actions.`)
+console.log(`Pushed ${tag}. Follow the GitHub release in Actions.`)
+try {
+  run('pnpm', 'pub')
+} catch {
+  console.error(
+    `Already pushed ${tag}. Check npm for ${pkg.name}@${version}. If missing, retry with pnpm pub. Running pnpm release again bumps the version.`
+  )
+  process.exitCode = 1
+}
